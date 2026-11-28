@@ -1652,31 +1652,6 @@ class StdGenerator(AstGenerator):
         if hasattr(node, "type_comment"):
             setattr(node, "type_comment", None)
 
-        if (
-            sys.version_info >= (3, 10)
-            and isinstance(node, ast.withitem)
-            and isinstance(node.context_expr, ast.Tuple)
-            and bool(node.context_expr.elts)
-            and self.use()
-        ):
-            # Python 3.10+ treats `with (a, b):` as multiple context managers,
-            # so ast.unparse of withitem(context_expr=Tuple([a, b])) produces
-            # `with a, b:` which parses back as two separate withitems — the
-            # Tuple wrapper is lost.  Replace with the first element so the
-            # generated tree always round-trips.
-            # Use a loop because elts[0] may itself be a Tuple (e.g. when the
-            # generator produced a nested Tuple expression at this position).
-            # Stop before unwrapping to a Starred: Tuple([*x]) unparses as
-            # `(*x,)`, which round-trips correctly as a single-element tuple
-            # context manager.  Starred is forbidden directly in context_expr,
-            # so we must keep the Tuple wrapper in that case.
-            while (
-                isinstance(node.context_expr, ast.Tuple)
-                and node.context_expr.elts
-                and not isinstance(node.context_expr.elts[0], ast.Starred)
-            ):
-                node.context_expr = node.context_expr.elts[0]
-
         if hasattr(ast, "ExtSlice") and isinstance(node, ast.ExtSlice) and self.use():
             # ExtSlice only round-trips when it has ≥2 dims AND at least one is a
             # Slice.  ast.parse(ast.unparse(…)) otherwise returns a different node
