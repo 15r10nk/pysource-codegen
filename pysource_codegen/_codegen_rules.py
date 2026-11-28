@@ -962,6 +962,15 @@ class StdGenerator(AstGenerator):
             ("ClassDef", "bases"),
         ):
             raise Invalid
+        if (
+            not py311plus
+            and p_info == ("Tuple", "elts")
+            and gpar is not None
+            and (type(gpar.node).__name__, par.parent_attr) == ("Subscript", "slice")
+        ):
+            # Unpacking directly in a subscript requires Python 3.11.
+            # A nested tuple, as in a[(*items,)], is still allowed.
+            raise Invalid
         if context.in_ann_assign_target:
             # TODO this might be a cpython bug
             raise Invalid
@@ -1721,25 +1730,6 @@ class StdGenerator(AstGenerator):
         if isinstance(node, ast.ExceptHandler):
             if self.use(node.type is None):
                 node.name = None
-
-        if (
-            sys.version_info < (3, 11)
-            and isinstance(node, ast.Tuple)
-            and p_info == ("Subscript", "slice")
-        ):
-            # a[(a:b,*c)] <- not valid
-            # TODO check this
-            found = False
-            new_elts: list[ast.expr] = []
-            # allow only the first Slice or Starred
-            for e in node.elts:
-                if isinstance(e, (ast.Starred, ast.Slice)):
-                    if not found:
-                        new_elts.append(e)
-                        found = True
-                else:
-                    new_elts.append(e)
-            node.elts = new_elts
 
         if (
             isinstance(node, ast.AnnAssign)
