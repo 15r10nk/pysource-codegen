@@ -498,7 +498,7 @@ def fix(node: ast.AST, parents: list[tuple[str, str]]):
         ) or (
             isinstance(node, ast.ImportFrom)
             and (
-                (node.level == 0 and node.module == "__future__")
+                (not node.level and node.module == "__future__")
                 or any(alias.name == "*" for alias in node.names)
             )
         ):
