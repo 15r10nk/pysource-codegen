@@ -493,7 +493,7 @@ def fix(node: ast.AST, parents: list[tuple[str, str]]):
     ):
         # Keep the import, but make it eager where CPython forbids lazy imports.
         if any(
-            parent in ("ClassDef", "FunctionDef", "AsyncFunctionDef", "Try", "TryStar")
+            parent in {"ClassDef", "FunctionDef", "AsyncFunctionDef", "Try", "TryStar"}
             for parent, _ in parents
         ) or (
             isinstance(node, ast.ImportFrom)
