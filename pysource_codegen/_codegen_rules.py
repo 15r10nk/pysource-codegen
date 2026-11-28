@@ -1789,27 +1789,6 @@ class StdGenerator(AstGenerator):
                 # An empty result is handled by the next (empty → " ") block.
                 node.value = node.value.replace("\\", "")
 
-            if (
-                not py312plus
-                and (
-                    p_info == ("JoinedStr", "values")
-                    or p_info == ("TemplateStr", "values")
-                )
-                and node_ref.parent is not None
-                and node_ref.parent.parent_attr == "format_spec"
-                and node_ref.parent.parent is not None
-                and isinstance(node_ref.parent.parent.node, ast.FormattedValue)
-                and any(
-                    isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes))
-                    for n in ast.walk(node_ref.parent.parent.node.value)
-                )
-                and isinstance(node.value, str)
-                and "'''" in node.value
-                and '"""' in node.value
-                and self.use()
-            ):
-                node.value = node.value.replace('"""', "")
-
             if self.use(
                 (
                     p_info == ("JoinedStr", "values")
