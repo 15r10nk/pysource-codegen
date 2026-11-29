@@ -24,6 +24,21 @@ py312plus = (3, 12) <= sys.version_info
 
 comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
 
+pattern_value_fields = {("MatchValue", "value"), ("MatchMapping", "keys")}
+
+allowed_pattern_children = {
+    ("MatchValue", "value"): {"Attribute", "Constant", "UnaryOp", "BinOp"},
+    ("MatchMapping", "keys"): {"Constant", "UnaryOp", "BinOp"},
+    ("Attribute", "value"): {"Attribute", "Name"},
+    ("UnaryOp", "op"): {"USub"},
+    ("UnaryOp", "operand"): {"Constant"},
+    ("BinOp", "left"): {"Constant", "UnaryOp"},
+    ("BinOp", "op"): {"Add", "Sub"},
+    ("BinOp", "right"): {"Constant"},
+}
+if sys.version_info >= (3, 15):
+    allowed_pattern_children[("UnaryOp", "op")].add("UAdd")
+
 allowed_starred_parents = {
     ("Tuple", "elts"),
     ("Call", "args"),
@@ -157,6 +172,22 @@ def probability(parents, child_name):
         return 0
 
 
+def in_pattern_value_or_key(parents):
+    return not pattern_value_fields.isdisjoint(parents)
+
+
+def is_valid_pattern_literal(node, *, mapping_key):
+    try:
+        ast.literal_eval(node)
+        pattern = unparse(node)
+        if mapping_key:
+            pattern = f"{{{pattern}: _}}"
+        ast.parse(f"match x:\n    case {pattern}: pass")
+    except (SyntaxError, ValueError, OverflowError):
+        return False
+    return True
+
+
 def probability_try(parents, child_name):
     parent_types = [p[0] for p in parents]
 
@@ -261,10 +292,6 @@ def probability_try(parents, child_name):
     ):
         raise Invalid
 
-    if parents[-1] == ("MatchMapping", "keys") and child_name != "Constant":
-        # TODO: find all allowed key types
-        raise Invalid
-
     if child_name == "MatchStar" and parent_types[-1] != "MatchSequence":
         raise Invalid
 
@@ -325,31 +352,9 @@ def probability_try(parents, child_name):
         # SyntaxError: 'break', 'continue' and 'return' cannot appear in an except* block
         raise Invalid
 
-    if inside(("MatchValue",)) and child_name not in (
-        "Attribute",
-        "Name",
-        "Constant",
-        "UnaryOp",
-        "USub",
-    ):
-        raise Invalid
-
-    if (
-        inside("MatchValue.value")
-        and inside("Attribute.value")
-        and child_name not in ("Attribute", "Name")
-    ):
-        raise Invalid
-
-    if (
-        inside(("MatchValue",))
-        and inside(("UnaryOp",))
-        and child_name in ("Name", "UnaryOp", "Attribute")
-    ):
-        raise Invalid
-
-    if parents[-1] == ("MatchValue", "value") and child_name == "Name":
-        raise Invalid
+    if in_pattern_value_or_key(parents):
+        if child_name not in allowed_pattern_children.get(parents[-1], ()):
+            raise Invalid
 
     if inside("MatchClass.cls"):
         if child_name not in ("Name", "Attribute"):
@@ -699,14 +704,6 @@ def fix(node: ast.AST, parents: list[tuple[str, str]]):
                     del node.cases[i]
             if new_last:
                 node.cases.append(new_last)
-
-        if (
-            isinstance(node, ast.MatchValue)
-            and isinstance(node.value, ast.UnaryOp)
-            and isinstance(node.value.operand, ast.Constant)
-            and type(node.value.operand.value) not in (int, float)
-        ):
-            node.value = node.value.operand
 
         if (
             isinstance(node, ast.MatchValue)
@@ -1118,6 +1115,16 @@ def is_valid_ast(tree, print=lambda *l: None) -> bool:
                 else:
                     if not is_valid(value, parents + [(type_name, field)]):
                         return False
+            if (
+                isinstance(node, (ast.Constant, ast.UnaryOp, ast.BinOp))
+                and parents
+                and parents[-1] in pattern_value_fields
+                and not is_valid_pattern_literal(
+                    node, mapping_key=parents[-1] == ("MatchMapping", "keys")
+                )
+            ):
+                print("invalid pattern literal:", node)
+                return False
         return True
 
     if not is_valid(tree, []):
@@ -1657,6 +1664,19 @@ class AstGenerator:
             elif info.kind == "string":
                 return self.rand.choice(["some text", ""])
             elif info.kind == "constant":
+                numbers: list[complex] = [
+                    self.rand.randint(0, 20),
+                    self.rand.uniform(0, 20),
+                ]
+                if in_pattern_value_or_key(parents):
+                    if ("BinOp", "left") in parents:
+                        return self.rand.choice(numbers)
+                    imaginary = self.rand.randint(0, 20) * 1j
+                    if ("BinOp", "right") in parents:
+                        return imaginary
+                    numbers.append(imaginary)
+                    if ("UnaryOp", "operand") in parents:
+                        return self.rand.choice(numbers)
                 return self.rand.choice(
                     [
                         None,
@@ -1671,8 +1691,7 @@ class AstGenerator:
                         b"\0\0\xfe\xff",  # utf-32be
                         b"\xff\xfe",  # utf-16
                         b"\xfe\xff",  # utf-16be
-                        self.rand.randint(0, 20),
-                        self.rand.uniform(0, 20),
+                        *numbers,
                         True,
                         False,
                     ]
