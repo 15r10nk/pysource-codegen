@@ -10,6 +10,7 @@ from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
 from ._limits import template_not_equal_parser_bug
 from ._utils import arguments
+from ._utils import equal_ast
 from ._utils import only_firstone
 from ._utils import unique_by
 from ._utils import unparse
@@ -2226,26 +2227,41 @@ class StdGenerator(AstGenerator):
         if sys.version_info >= (3, 14):
             for n in walk_childs_first(node):
                 if isinstance(n, ast.Interpolation) and self.use():
-                    f_str = ast.JoinedStr(
-                        [
-                            ast.FormattedValue(
-                                value=n.value, conversion=-1, format_spec=None
+                    matches_value = False
+                    if isinstance(n.str, str):
+                        try:
+                            # Parentheses preserve multiline and tuple expressions.
+                            expression = ast.parse("(" + n.str + "\n)", mode="eval")
+                        except SyntaxError:
+                            pass
+                        else:
+                            matches_value = equal_ast(expression.body, n.value)
+                    if not matches_value:
+                        # https://github.com/python/cpython/issues/138774
+                        # 3.14.0 cannot unparse Interpolation.str=None; fixed in
+                        # 3.14.1 and 3.15.0a2. Keep the workaround for 3.14.0.
+                        if sys.version_info[:3] == (3, 14, 0):
+                            f_str = ast.JoinedStr(
+                                [
+                                    ast.FormattedValue(
+                                        value=n.value, conversion=-1, format_spec=None
+                                    )
+                                ]
                             )
-                        ]
-                    )
-                    f_str_repr = unparse(f_str)
-                    if f_str_repr.startswith(("f'''", 'f"""')):
-                        n.str = unparse(f_str)[5:-4]  # strip f"""{...}"""
-                    else:
-                        n.str = unparse(f_str)[3:-2]  # strip f"{...}"
+                            f_str_repr = unparse(f_str)
+                            if f_str_repr.startswith(("f'''", 'f"""')):
+                                n.str = f_str_repr[5:-4]  # strip f"""{...}"""
+                            else:
+                                n.str = f_str_repr[3:-2]  # strip f"{...}"
+                        else:
+                            setattr(n, "str", None)
 
                 if (
                     template_not_equal_parser_bug
                     and isinstance(n, ast.Interpolation)
                     and n.format_spec is not None
                     and n.conversion == -1
-                    and isinstance(n.str, str)
-                    and "!" in n.str
+                    and "!" in (n.str if isinstance(n.str, str) else unparse(n.value))
                     and self.use()
                 ):
                     # CPython parser bug: when the expression text contains '!'

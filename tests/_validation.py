@@ -6,6 +6,7 @@ from typing import Callable
 
 from pysource_codegen._utils import equal_ast
 from pysource_codegen._utils import unparse
+from pysource_codegen._utils import walk_childs_first
 
 
 def _normalize_roundtrip(tree: ast.Module) -> ast.Module:
@@ -20,7 +21,7 @@ def _normalize_roundtrip(tree: ast.Module) -> ast.Module:
             elif isinstance(node.value, bytes):
                 node.value = node.value.replace(b"'", b"_").replace(b'"', b"_")
     if sys.version_info >= (3, 14):
-        for node in ast.walk(normalized):
+        for node in walk_childs_first(normalized):
             if isinstance(node, ast.Interpolation):
                 formatted = ast.JoinedStr(
                     [
