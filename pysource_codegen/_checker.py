@@ -46,24 +46,19 @@ class AstChecker(StdGenerator):
             return frozenset() if value is None else frozenset({value})
         return self._pattern_bound_names(value)
 
-    def probability(self, parent_node, type_name, context) -> float:
-        original = super().probability(parent_node, type_name, context)
-
-        target_parent = parent_node.relocate(self.target)
-
-        # If the target has None at this position, no concrete type can match.
-        # This happens when a required field (qty='') has None in the target tree,
-        # which is always an invalid AST (generate_UnionNodeType would silently
-        # leave the field as None, causing a false-positive valid result).
-        if target_parent.node is None:
+    def generate_UnionNodeType(
+        self, place, parent_node, info, ast_type_name, depth, stop, context
+    ):
+        target = parent_node.relocate(self.target).node
+        chosen = type(target).__name__
+        # Validate the known choice using the same grammar and rules as generation.
+        if (
+            chosen not in info.options
+            or super().probability(parent_node, chosen, context) <= 0
+        ):
             raise _InvalidTree()
 
-        equal_current_type = type(target_parent.node).__name__ == type_name
-
-        if equal_current_type and original <= 0:
-            raise _InvalidTree()
-
-        return 1 if equal_current_type else 0
+        self.generate_impl(place, parent_node, chosen, depth, context)
 
     def attr_length_provider(self, parent_node: NodeRef, context=None):
         target_parent = parent_node.relocate(self.target)
