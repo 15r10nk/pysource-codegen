@@ -1014,7 +1014,7 @@ class StdGenerator(AstGenerator):
     ) -> float | None:
         if not context.in_function:
             raise Invalid
-        if context.in_comprehension:
+        if context.in_comprehension_scope:
             # SyntaxError: 'yield' inside list comprehension
             raise Invalid
         if py312plus and context.in_type_scope:
@@ -1051,7 +1051,7 @@ class StdGenerator(AstGenerator):
             # which prevents in_function from being True for those positions.)
             if not (not py314plus and context.in_ann_assign_annotation):
                 raise Invalid
-        if context.in_comprehension:
+        if context.in_comprehension_scope:
             # SyntaxError: 'yield' inside list comprehension
             raise Invalid
         if py312plus and context.in_type_scope:
@@ -1254,6 +1254,15 @@ class StdGenerator(AstGenerator):
             ctx.in_comprehension = True
         elif is_function_def or node_type == "ClassDef":
             ctx.in_comprehension = False
+
+        if node_type in comprehensions and attr != "generators":
+            ctx.in_comprehension_scope = True
+        elif node_type == "comprehension" and not (
+            attr == "iter" and node.parent_attr_index == 0
+        ):
+            ctx.in_comprehension_scope = True
+        elif attr == "body" and (is_function_def or node_type == "ClassDef"):
+            ctx.in_comprehension_scope = False
 
         # --- in_class_not_function: inside ClassDef.body but not nested function/lambda ---
         # Note: only clear on .body entry, not on decorator_list/args/returns which are

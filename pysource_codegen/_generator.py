@@ -76,6 +76,8 @@ class Context:
     match_as_has_name: bool = False
     # True inside any comprehension node (GeneratorExp/ListComp/SetComp/DictComp)
     in_comprehension: bool = False
+    # The implicit comprehension scope excludes the first iterable expression.
+    in_comprehension_scope: bool = False
     # True inside ClassDef.body but NOT inside a nested function/lambda
     in_class_not_function: bool = False
     # True inside any annotation-like position: ClassDef.bases/keywords,
