@@ -546,8 +546,7 @@ class AstGenerator:
                     break
 
         if sum(options.values()) == 0:
-            # TODO: better handling of `type?`
-            return None
+            raise Invalid(f"No allowed alternatives for {ast_type_name}")
 
         non_zero = [opt for opt, p in options.items() if p != 0]
         chosen = (
