@@ -1,12 +1,3 @@
-# /// script
-# dependencies = [
-#   "ast-decompiler",
-#   "rich",
-# ]
-#
-# [tool.uv.sources]
-# ast-decompiler = { path = "../ast_decompiler" }
-# ///
 from __future__ import annotations
 
 import argparse
@@ -17,7 +8,6 @@ import itertools
 import multiprocessing.synchronize
 import os
 import subprocess
-import sys
 from concurrent.futures import FIRST_COMPLETED
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import wait
@@ -26,9 +16,6 @@ from pathlib import Path
 from random import randrange
 from typing import Any
 from typing import Callable
-
-sys.path.insert(1, str(Path(__file__).parent.parent / "ast_decompiler"))
-sys.path.append(str(Path(__file__).parent.parent / "pysource-minimize" / "src"))
 
 from tests.find_invalid_ast import minimize_invalid_ast
 from tests.find_invalid_ast import probe_invalid_ast

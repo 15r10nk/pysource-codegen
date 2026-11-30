@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import ast
-import sys
 from pathlib import Path
 from typing import Any
-
-sys.path.append(str(Path(__file__).parent.parent.parent / "pysource-minimize" / "src"))
 
 from pysource_codegen._codegen import generate_ast
 from pysource_codegen._codegen import is_valid_ast

@@ -9,8 +9,6 @@ import tokenize
 import warnings
 from pathlib import Path
 
-sys.path.insert(1, str(Path(__file__).parent.parent / "ast_decompiler"))
-
 from tests.find_valid_source import minimize_if_valid
 
 

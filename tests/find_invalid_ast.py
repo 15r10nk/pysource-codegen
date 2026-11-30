@@ -4,9 +4,6 @@ import ast
 import sys
 import textwrap
 from dataclasses import dataclass
-from pathlib import Path
-
-sys.path.append(str(Path(__file__).parent.parent.parent / "pysource-minimize" / "src"))
 
 from pysource_codegen._codegen import generate_ast
 from pysource_codegen._codegen import is_valid_ast
