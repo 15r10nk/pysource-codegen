@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import math
 import sys
 from collections.abc import Iterable
 from typing import Callable
@@ -32,6 +33,51 @@ py314plus = (3, 14) <= sys.version_info
 py315plus = (3, 15) <= sys.version_info
 
 comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
+
+# The expression grammar inside value patterns and mapping keys is deliberately
+# small. Constant values are checked separately by the shared predicate below.
+_pattern_children = {
+    ("MatchValue", "value"): {"Attribute", "Constant", "UnaryOp", "BinOp"},
+    ("MatchMapping", "keys"): {"Constant", "UnaryOp", "BinOp"},
+    ("Attribute", "value"): {"Attribute", "Name"},
+    ("UnaryOp", "op"): {"USub", "UAdd"} if py315plus else {"USub"},
+    ("UnaryOp", "operand"): {"Constant"},
+    ("BinOp", "left"): {"Constant", "UnaryOp"},
+    ("BinOp", "op"): {"Add", "Sub"},
+    ("BinOp", "right"): {"Constant"},
+}
+
+
+def _pattern_constant_allowed(value: object, node: NodeRef) -> bool:
+    position = node.parent_signature()
+    if position == ("UnaryOp", "operand"):
+        assert node.parent is not None
+        position = node.parent.parent_signature()
+        numeric = True
+    else:
+        numeric = position[0] == "BinOp"
+    real = (
+        isinstance(value, (int, float))
+        and type(value) in (int, float)
+        and value >= 0
+        and (value != 0 or math.copysign(1, value) > 0)
+    )
+    imaginary = (
+        isinstance(value, complex)
+        and type(value) is complex
+        and value.real == 0
+        and value.imag >= 0
+        and math.copysign(1, value.real) > 0
+        and math.copysign(1, value.imag) > 0
+    )
+    if position == ("BinOp", "left"):
+        return real
+    if position == ("BinOp", "right"):
+        return imaginary
+    if numeric:
+        return real or imaginary
+    return real or imaginary or type(value) in (str, bytes, bool, type(None))
+
 
 InterpolationOrFormattedValue = (ast.FormattedValue,)
 if sys.version_info >= (3, 14):
@@ -322,6 +368,28 @@ class StdGenerator(AstGenerator):
                 place(sorted(remaining)[0])
                 return
             raise Invalid
+        if info.kind == "constant" and context.in_pattern_value:
+            assert parent_node is not None and parent_node.parent is not None
+            candidates = [
+                None,
+                True,
+                False,
+                "some const text",
+                b"some bytes",
+                self.rand.randint(0, 20),
+                self.rand.uniform(0, 20),
+                self.rand.randint(0, 20) * 1j,
+            ]
+            place(
+                self.rand.choice(
+                    [
+                        value
+                        for value in candidates
+                        if _pattern_constant_allowed(value, parent_node.parent)
+                    ]
+                )
+            )
+            return
         super().generate_BuiltinNodeType(
             place, parent_node, info, ast_type_name, depth, stop, context
         )
@@ -387,33 +455,8 @@ class StdGenerator(AstGenerator):
         if p_info == ("NamedExpr", "target") and child_name != "Name":
             raise Invalid
 
-        if p_info == ("MatchMapping", "keys") and child_name != "Constant":
-            # TODO: find all allowed key types
-            raise Invalid
-
-        if p_info == ("MatchValue", "value") and child_name not in (
-            "Attribute",
-            "Name",
-            "Constant",
-            "UnaryOp",
-        ):
-            raise Invalid
-
-        if (
-            node.has_parents([("MatchValue", "value"), ("UnaryOp", "op")])
-            and child_name != "USub"
-        ):
-            raise Invalid
-
-        if (
-            node.has_parents([("MatchValue", "value"), ("UnaryOp", "operand")])
-            and child_name != "Constant"
-        ):
-            raise Invalid
-
-        if context.in_match_value_attr_chain and child_name not in (
-            "Attribute",
-            "Name",
+        if context.in_pattern_value and child_name not in _pattern_children.get(
+            p_info, ()
         ):
             raise Invalid
 
@@ -437,20 +480,6 @@ class StdGenerator(AstGenerator):
                 raise Invalid
 
         return 1
-
-    def probability_try_Attribute(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
-        context: Context,
-    ) -> float | None:
-        if context.in_match_value_unaryop:
-            raise Invalid
-        return None
 
     def probability_try_AsyncFor(
         self,
@@ -784,22 +813,6 @@ class StdGenerator(AstGenerator):
             raise Invalid
         return None
 
-    def probability_try_Name(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
-        context: Context,
-    ) -> float | None:
-        if context.in_match_value_unaryop:
-            raise Invalid
-        if p_info == ("MatchValue", "value"):
-            raise Invalid
-        return None
-
     def probability_try_NamedExpr(
         self,
         node: NodeRef,
@@ -992,20 +1005,6 @@ class StdGenerator(AstGenerator):
         context: Context,
     ) -> float | None:
         if p_info in (("AugAssign", "target"), ("AnnAssign", "target")):
-            raise Invalid
-        return None
-
-    def probability_try_UnaryOp(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
-        context: Context,
-    ) -> float | None:
-        if context.in_match_value_unaryop:
             raise Invalid
         return None
 
@@ -1244,21 +1243,9 @@ class StdGenerator(AstGenerator):
         elif attr == "body" and is_function_def:
             ctx.in_trystar_handler = False
 
-        # --- in_match_value: inside a MatchValue node ---
-        if node_type == "MatchValue":
-            ctx.in_match_value = True
-
-        # --- in_match_value_attr_chain: inside MatchValue.value and also inside Attribute.value ---
-        if ctx.in_match_value and node_type == "Attribute" and attr == "value":
-            ctx.in_match_value_attr_chain = True
-        elif not ctx.in_match_value:
-            ctx.in_match_value_attr_chain = False
-
-        # --- in_match_value_unaryop: inside MatchValue AND inside a UnaryOp ---
-        if ctx.in_match_value and node_type == "UnaryOp":
-            ctx.in_match_value_unaryop = True
-        elif not ctx.in_match_value:
-            ctx.in_match_value_unaryop = False
+        # Pattern expressions contain only attributes and numeric literals.
+        if (node_type, attr) in (("MatchValue", "value"), ("MatchMapping", "keys")):
+            ctx.in_pattern_value = True
 
         # --- in_match_class_cls: inside MatchClass.cls (propagates through Attribute.value chain) ---
         ctx.in_match_class_cls = (node_type == "MatchClass" and attr == "cls") or (
@@ -1631,21 +1618,23 @@ class StdGenerator(AstGenerator):
         )
         p_info = (p_type, p_attr)
 
-        if isinstance(node, ast.Constant) and p_info == ("MatchMapping", "keys"):
-            # Removing a duplicate key later would also discard its captures.
+        if context.in_pattern_value and isinstance(node, ast.Constant):
+            if not _pattern_constant_allowed(node.value, node_ref) and self.use():
+                raise Invalid("Invalid constant in a pattern literal")
+
+        if p_info == ("MatchMapping", "keys"):
+            # Resolve duplicate literal keys before allocating their captures.
             assert node_ref.parent is not None
             assert node_ref.parent_attr_index is not None
             previous_keys = getattr(node_ref.parent.node, "keys")[
                 : node_ref.parent_attr_index
             ]
-            previous_values = [
-                key.value for key in previous_keys if isinstance(key, ast.Constant)
-            ]
-            if node.value in previous_values:
+            previous_values = [ast.literal_eval(key) for key in previous_keys]
+            if ast.literal_eval(node) in previous_values:
                 replacement = 0
                 while replacement in previous_values:
                     replacement += 1
-                node.value = replacement
+                node = ast.Constant(value=replacement)
 
         # type_comment fields are not preserved by ast.unparse (they are silently
         # dropped).  Any non-None value therefore makes the AST not round-trip
@@ -1978,14 +1967,6 @@ class StdGenerator(AstGenerator):
                         del node.cases[i]
                 if new_last:
                     node.cases.append(new_last)
-
-            if (
-                isinstance(node, ast.MatchValue)
-                and isinstance(node.value, ast.UnaryOp)
-                and isinstance(node.value.operand, ast.Constant)
-                and type(node.value.operand.value) not in (int, float)
-            ):
-                node.value = node.value.operand
 
             if (
                 isinstance(node, ast.MatchValue)

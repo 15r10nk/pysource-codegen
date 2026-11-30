@@ -54,12 +54,8 @@ class Context:
     in_trystar_handler: bool = False
     # True where a lazy import may be placed
     in_lazy_import: bool = True
-    # True inside a MatchValue node
-    in_match_value: bool = False
-    # True inside MatchValue.value AND also inside Attribute.value
-    in_match_value_attr_chain: bool = False
-    # True inside MatchValue AND inside a UnaryOp
-    in_match_value_unaryop: bool = False
+    # True inside MatchValue.value or MatchMapping.keys
+    in_pattern_value: bool = False
     # True inside MatchClass.cls
     in_match_class_cls: bool = False
     # Capture names that still need to be bound in the current pattern subtree
