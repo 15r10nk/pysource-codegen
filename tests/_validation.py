@@ -31,11 +31,13 @@ def _normalize_roundtrip(tree: ast.Module) -> ast.Module:
                     ]
                 )
                 source = unparse(formatted)
-                node.str = (
-                    source[5:-4]
-                    if source.startswith(("f'''", 'f"""'))
-                    else source[3:-2]
-                )
+                # Early 3.14 parsers trim trailing interpolation whitespace.
+                # Derive canonical text using this interpreter's template parser.
+                template = ast.parse("t" + source[1:], mode="eval").body
+                assert isinstance(template, ast.TemplateStr)
+                interpolation = template.values[0]
+                assert isinstance(interpolation, ast.Interpolation)
+                node.str = interpolation.str
     return normalized
 
 
