@@ -139,7 +139,7 @@ hatch run test
 
 # Specific Python version
 uvx -p 3.9 python -m unittest
-uvx -p 3.15.0a6 python -m unittest
+uvx -p 3.15 python -m unittest
 
 # Type checking (all supported versions)
 hatch run types:check

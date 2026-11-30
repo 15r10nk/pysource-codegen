@@ -75,12 +75,13 @@ for v in versions:
     else:
         stable.setdefault(minor, []).append(v)
 
-# Collect all stable versions and the most recent pre-release per minor
+# Collect stable releases; test a pre-release only before stable releases exist.
 filtered_versions = []
 for minor in stable:
     filtered_versions.extend(stable[minor])
 for minor in pre:
-    filtered_versions.append(pre[minor])
+    if minor not in stable:
+        filtered_versions.append(pre[minor])
 
 versions = sorted(
     [v for v in filtered_versions if version_tuple(v) >= (3, 9)], key=version_tuple
