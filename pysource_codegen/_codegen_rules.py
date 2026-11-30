@@ -38,7 +38,7 @@ comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
 # small. Constant values are checked separately by the shared predicate below.
 _pattern_children = {
     ("MatchValue", "value"): {"Attribute", "Constant", "UnaryOp", "BinOp"},
-    ("MatchMapping", "keys"): {"Constant", "UnaryOp", "BinOp"},
+    ("MatchMapping", "keys"): {"Attribute", "Constant", "UnaryOp", "BinOp"},
     ("Attribute", "value"): {"Attribute", "Name"},
     ("UnaryOp", "op"): {"USub", "UAdd"} if py315plus else {"USub"},
     ("UnaryOp", "operand"): {"Constant"},
@@ -1629,18 +1629,29 @@ class StdGenerator(AstGenerator):
                 raise Invalid("Invalid constant in a pattern literal")
 
         if p_info == ("MatchMapping", "keys"):
-            # Resolve duplicate literal keys before allocating their captures.
+            # Attribute keys are resolved at runtime. Only literal values can be
+            # deduplicated here; do so before allocating their captures.
             assert node_ref.parent is not None
             assert node_ref.parent_attr_index is not None
             previous_keys = getattr(node_ref.parent.node, "keys")[
                 : node_ref.parent_attr_index
             ]
-            previous_values = [ast.literal_eval(key) for key in previous_keys]
-            if ast.literal_eval(node) in previous_values:
-                replacement = 0
-                while replacement in previous_values:
-                    replacement += 1
-                node = ast.Constant(value=replacement)
+            previous_values = []
+            for key in previous_keys:
+                try:
+                    previous_values.append(ast.literal_eval(key))
+                except (ValueError, TypeError):
+                    pass
+            try:
+                value = ast.literal_eval(node)
+            except (ValueError, TypeError):
+                pass
+            else:
+                if value in previous_values:
+                    replacement = 0
+                    while replacement in previous_values:
+                        replacement += 1
+                    node = ast.Constant(value=replacement)
 
         # type_comment fields are not preserved by ast.unparse (they are silently
         # dropped).  Any non-None value therefore makes the AST not round-trip
@@ -1988,20 +1999,6 @@ class StdGenerator(AstGenerator):
                 node.value is v for v in (None, True, False)
             ):
                 return ast.MatchValue(value=ast.Constant(value=node.value))
-
-            if isinstance(node, ast.MatchMapping):
-
-                def can_literal_eval(node):
-                    try:
-                        hash(ast.literal_eval(node))
-                    except (ValueError, TypeError):
-                        return False
-                    return True
-
-                node.keys = [k for k in node.keys if can_literal_eval(k)]
-
-                node.keys = unique_by(node.keys, ast.literal_eval)
-                del node.patterns[len(node.keys) :]
 
             if isinstance(node, ast.MatchOr):
                 for i, pattern in enumerate(node.patterns):
