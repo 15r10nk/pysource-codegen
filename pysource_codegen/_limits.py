@@ -15,6 +15,18 @@ def has_template_not_equal_parser_bug() -> bool:
 template_not_equal_parser_bug = has_template_not_equal_parser_bug()
 
 
+def has_unpacked_comprehensions() -> bool:
+    # Early Python 3.15 alphas do not yet support PEP 798.
+    try:
+        ast.parse("[*x for x in xs]")
+    except SyntaxError:
+        return False
+    return True
+
+
+unpacked_comprehensions = has_unpacked_comprehensions()
+
+
 def calc_f_string_expr_limit() -> int:
     n = 0
     s = "1"

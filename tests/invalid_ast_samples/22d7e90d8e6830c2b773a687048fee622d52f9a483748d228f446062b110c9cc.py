@@ -20,7 +20,7 @@ tree = Module(
                     bases=[],
                     keywords=[
                         keyword(
-                            arg="foo",
+                            arg=None,
                             value=GeneratorExp(
                                 elt=Name(id="name_5", ctx=Load()),
                                 generators=[
@@ -36,9 +36,11 @@ tree = Module(
                     ],
                     body=[Nonlocal(names=["name_2"])],
                     decorator_list=[],
+                    type_params=[],
                 )
             ],
             decorator_list=[],
+            type_params=[],
         )
     ],
     type_ignores=[],

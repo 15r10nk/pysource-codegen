@@ -1,3 +1,10 @@
+## v0.8.0 (2026-11-30)
+
+### Feat
+
+- support Python 3.15 (#38)
+- update sponsors and automate cog:update
+
 ## v0.7.1 (2025-08-29)
 
 ### Fix

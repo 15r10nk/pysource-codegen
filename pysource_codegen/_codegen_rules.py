@@ -9,6 +9,7 @@ from typing import ClassVar
 from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
 from ._limits import template_not_equal_parser_bug
+from ._limits import unpacked_comprehensions
 from ._utils import arguments
 from ._utils import interpolation_text_matches
 from ._utils import only_firstone
@@ -29,7 +30,6 @@ py311plus = (3, 11) <= sys.version_info
 py312plus = (3, 12) <= sys.version_info
 py313plus = (3, 13) <= sys.version_info
 py314plus = (3, 14) <= sys.version_info
-py315plus = (3, 15) <= sys.version_info
 
 comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
 
@@ -949,7 +949,7 @@ class StdGenerator(AstGenerator):
         # py3.15+: starred expressions are allowed as comprehension elements
         # (e.g. {*x for x in y}, [*x for x in y], (*x for x in y)) — but NOT
         # in DictComp.key or DictComp.value.
-        if py315plus and p_info in (
+        if unpacked_comprehensions and p_info in (
             ("SetComp", "elt"),
             ("ListComp", "elt"),
             ("GeneratorExp", "elt"),
@@ -1701,6 +1701,15 @@ class StdGenerator(AstGenerator):
                     node.is_lazy = int(bool(node.is_lazy))
 
                 if self.use(node.is_lazy and not context.in_lazy_import):
+                    node.is_lazy = 0
+
+                if isinstance(node, ast.ImportFrom) and self.use(
+                    node.is_lazy
+                    and (
+                        (not node.level and node.module == "__future__")
+                        or any(alias.name == "*" for alias in node.names)
+                    )
+                ):
                     node.is_lazy = 0
 
         if isinstance(node, ast.ExceptHandler):
