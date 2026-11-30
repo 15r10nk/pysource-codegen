@@ -51,9 +51,17 @@ def is_valid_python(
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)
-            normalized = _normalize_roundtrip(tree)
             # Parse before compiling raw ASTs: malformed trees can crash older
             # CPython compilers instead of raising a Python exception.
+            # Normalize after parsing the original source so stale template text
+            # cannot hide a changed expression, conversion or format specifier.
+            source = unparse(tree)
+            parsed = ast.parse(source)
+            normalized = _normalize_roundtrip(tree)
+            if not equal_ast(_normalize_roundtrip(parsed), normalized, add_detail):
+                return False
+            # Retain the canonical round-trip check too: older CPython versions
+            # can parse the value correctly but corrupt Interpolation.str.
             if not equal_ast(ast.parse(unparse(normalized)), normalized, add_detail):
                 return False
 
@@ -85,7 +93,7 @@ def is_valid_python(
                     for child in ast.iter_child_nodes(node)
                 ):
                     return False
-            compile(unparse(tree), "<source>", "exec", dont_inherit=True)
+            compile(source, "<source>", "exec", dont_inherit=True)
             compile(ast.fix_missing_locations(tree), "<ast>", "exec", dont_inherit=True)
     except Exception as error:
         add_detail(type(error).__name__ + ":", error)

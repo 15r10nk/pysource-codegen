@@ -12,6 +12,7 @@ __all__ = [
     "walk_childs_first",
     "walk_function_nodes",
     "equal_ast",
+    "interpolation_text_matches",
     "only_firstone",
     "unique_by",
     "unparse",
@@ -30,6 +31,30 @@ try:
     from ast_decompiler import decompile as unparse
 except ImportError:
     unparse = ast.unparse
+
+
+def interpolation_text_matches(node: ast.AST) -> bool:
+    """Check stored expression text in its actual template-string grammar."""
+    if sys.version_info < (3, 14):
+        return False
+    if not isinstance(node, ast.Interpolation) or not isinstance(node.str, str):
+        return False
+    try:
+        template = ast.parse(unparse(ast.TemplateStr(values=[node])), mode="eval").body
+    except (SyntaxError, TypeError, ValueError):
+        return False
+    if (
+        not isinstance(template, ast.TemplateStr)
+        or len(template.values) != 1
+        or not isinstance(template.values[0], ast.Interpolation)
+    ):
+        return False
+    parsed = template.values[0]
+    return (
+        equal_ast(parsed.value, node.value)
+        and parsed.conversion == node.conversion
+        and equal_ast(parsed.format_spec, node.format_spec)
+    )
 
 
 def ast_dump(node: ast.AST | list[ast.AST]) -> str:

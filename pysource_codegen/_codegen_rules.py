@@ -10,7 +10,7 @@ from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
 from ._limits import template_not_equal_parser_bug
 from ._utils import arguments
-from ._utils import equal_ast
+from ._utils import interpolation_text_matches
 from ._utils import only_firstone
 from ._utils import unique_by
 from ._utils import unparse
@@ -2227,16 +2227,7 @@ class StdGenerator(AstGenerator):
         if sys.version_info >= (3, 14):
             for n in walk_childs_first(node):
                 if isinstance(n, ast.Interpolation) and self.use():
-                    matches_value = False
-                    if isinstance(n.str, str):
-                        try:
-                            # Parentheses preserve multiline and tuple expressions.
-                            expression = ast.parse("(" + n.str + "\n)", mode="eval")
-                        except SyntaxError:
-                            pass
-                        else:
-                            matches_value = equal_ast(expression.body, n.value)
-                    if not matches_value:
+                    if not interpolation_text_matches(n):
                         # https://github.com/python/cpython/issues/138774
                         # 3.14.0 cannot unparse Interpolation.str=None; fixed in
                         # 3.14.1 and 3.15.0a2. Keep the workaround for 3.14.0.
