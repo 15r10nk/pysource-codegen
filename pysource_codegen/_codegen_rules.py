@@ -535,9 +535,6 @@ class StdGenerator(AstGenerator):
     ) -> float | None:
         if not context.in_loop:
             raise Invalid
-        if context.in_trystar_handler:
-            # SyntaxError: 'break', 'continue' and 'return' cannot appear in an except* block
-            raise Invalid
         return None
 
     def probability_try_Continue(
@@ -551,9 +548,6 @@ class StdGenerator(AstGenerator):
         context: Context,
     ) -> float | None:
         if not context.in_loop:
-            raise Invalid
-        if context.in_trystar_handler:
-            # SyntaxError: 'break', 'continue' and 'return' cannot appear in an except* block
             raise Invalid
         return None
 
@@ -1205,9 +1199,12 @@ class StdGenerator(AstGenerator):
         elif not py311plus and node_type in comprehensions:
             ctx.in_async_context = False
 
-        # --- in_loop ---
+        # Loop jumps cannot cross an except* boundary. Loops inside the handler
+        # establish their own valid break/continue targets.
         if attr == "body" and node_type in ("For", "While", "AsyncFor"):
             ctx.in_loop = True
+        elif (node_type, attr) == ("TryStar", "handlers"):
+            ctx.in_loop = False
         elif attr == "body" and node_type in (
             "FunctionDef",
             "Lambda",
