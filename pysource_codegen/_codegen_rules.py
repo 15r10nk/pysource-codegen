@@ -1913,6 +1913,8 @@ class StdGenerator(AstGenerator):
             ]
             if self.use(not node.handlers):
                 node.orelse = []
+            if self.use(not node.handlers and not node.finalbody):
+                node.finalbody = [ast.Pass()]
 
         if (
             isinstance(
@@ -2714,7 +2716,7 @@ class StdGenerator(AstGenerator):
             return 1
         if node_type in ("With", "AsyncWith") and attr_name == "items":
             return 1
-        if node_type in ("Try", "TryStar") and attr_name == "handlers":
+        if node_type == "TryStar" and attr_name == "handlers":
             return 1
         if node_type == "Delete" and attr_name == "targets":
             return 1
