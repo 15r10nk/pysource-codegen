@@ -2012,20 +2012,6 @@ class StdGenerator(AstGenerator):
                 if len(node.patterns) == 1:
                     return node.patterns[0]
 
-            if isinstance(node, ast.Match):
-                for i, case in enumerate(node.cases):
-                    # default match `case _:`
-                    if (
-                        isinstance(case.pattern, ast.MatchAs)
-                        and case.pattern.name is None
-                        or isinstance(case.pattern, ast.MatchOr)
-                        and isinstance(case.pattern.patterns[-1], ast.MatchAs)
-                        and case.pattern.patterns[-1].name is None
-                        and case.guard is None
-                    ):
-                        node.cases = node.cases[: i + 1]
-                        break
-
             if isinstance(node, ast.MatchSequence):
                 only_firstone(node.patterns, lambda e: isinstance(e, ast.MatchStar))
 
