@@ -77,7 +77,8 @@ class AstChecker(StdGenerator):
                     lengths[attr_name] = length
                     return length
             length = len(getattr(target_parent.node, attr_name))
-            if length < self.min_attr_length(node_type, attr_name):
+            minimum, maximum = self.attr_length_bounds(parent_node, attr_name, context)
+            if length < minimum or (maximum is not None and length > maximum):
                 raise _InvalidTree()
             lengths[attr_name] = length
             return length

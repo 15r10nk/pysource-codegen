@@ -2,11 +2,49 @@ import ast
 import copy
 import sys
 import warnings
+import pickle
+import subprocess
 from typing import Callable
 
 from pysource_codegen._utils import equal_ast
 from pysource_codegen._utils import unparse
 from pysource_codegen._utils import walk_childs_first
+
+
+def _compile_python(
+    source: str, tree: ast.Module, add_detail: Callable[..., None]
+) -> bool:
+    if (3, 12) <= sys.version_info[:3] < (3, 12, 4):
+        # Those compilers can crash on overflowing inlined comprehensions.
+        # A compiler crash fails the oracle just as a compilation exception does.
+        program = """
+import ast, pickle, sys
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+except ImportError:
+    pass
+source, tree = pickle.load(sys.stdin.buffer)
+compile(source, '<source>', 'exec', dont_inherit=True)
+compile(ast.fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", program],
+            input=pickle.dumps((source, tree)),
+            capture_output=True,
+            timeout=10,
+        )
+        if result.returncode:
+            add_detail(
+                "Compiler subprocess failed:",
+                result.returncode,
+                result.stderr.decode(errors="replace"),
+            )
+            return False
+    else:
+        compile(source, "<source>", "exec", dont_inherit=True)
+        compile(ast.fix_missing_locations(tree), "<ast>", "exec", dont_inherit=True)
+    return True
 
 
 def _normalize_roundtrip(tree: ast.Module) -> ast.Module:
@@ -95,8 +133,7 @@ def is_valid_python(
                     for child in ast.iter_child_nodes(node)
                 ):
                     return False
-            compile(source, "<source>", "exec", dont_inherit=True)
-            compile(ast.fix_missing_locations(tree), "<ast>", "exec", dont_inherit=True)
+            return _compile_python(source, tree, add_detail)
     except Exception as error:
         add_detail(type(error).__name__ + ":", error)
         return False

@@ -4,6 +4,7 @@ import ast
 import random
 import sys
 from dataclasses import dataclass
+from dataclasses import field
 from dataclasses import fields as _dc_fields
 from dataclasses import replace
 from enum import auto
@@ -12,6 +13,7 @@ from typing import Callable
 from typing import Union
 
 from .ast_info import get_info
+from ._blocks import BlockBudget, ComprehensionBudget
 from .types import BuiltinNodeType
 from .types import NodeType
 from .types import UnionNodeType
@@ -39,6 +41,10 @@ class Context:
     Copied once per context_before call; the copy is then mutated in place.
     Requires Python 3.10+ (dataclass slots=True).
     """
+
+    blocks: BlockBudget = field(default_factory=BlockBudget)
+    block_body: BlockBudget | None = None
+    block_comprehension: ComprehensionBudget | None = None
 
     # True in positions where an Await expression can be used.
     can_await: bool = False
@@ -299,6 +305,11 @@ class AstGenerator:
     def min_attr_length(self, type_name: str, attr_name: str) -> int:
         return 0
 
+    def attr_length_bounds(
+        self, node: NodeRef, attr_name: str, context: Context | None
+    ) -> tuple[int, int | None]:
+        return self.min_attr_length(type(node.node).__name__, attr_name), None
+
     def none_allowed(self, child: NodeRef) -> bool:
         return True
 
@@ -385,9 +396,12 @@ class AstGenerator:
                 ranges[attr_name] = self.rand.randint(min, max)
 
             elif attr_name not in ranges:
-                min = self.min_attr_length(ast_type_name, attr_name)
-
+                min, upper = self.attr_length_bounds(parent_node, attr_name, context)
                 max = min if stop else min + 1 if depth > 10 else min + 5
+                if upper is not None and max > upper:
+                    max = upper
+                if max < min:
+                    raise Invalid("No allowed list length")
                 ranges[attr_name] = self.rand.randint(min, max)
                 return ranges[attr_name]
 

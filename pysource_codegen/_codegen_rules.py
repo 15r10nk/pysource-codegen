@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from typing import Callable
 from typing import ClassVar
 
+from . import _blocks
 from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
 from ._limits import template_not_equal_parser_bug
@@ -251,6 +252,8 @@ class StdGenerator(AstGenerator):
         attr_length: Callable[[str, bool], int],
         stop: bool,
     ) -> None:
+        if not _blocks.prepare(node, context, attr_length, stop):
+            raise Invalid("Compiler block limit exceeded")
         if sys.version_info < (3, 10):
             return
         value = node.node
@@ -326,6 +329,13 @@ class StdGenerator(AstGenerator):
         placements = super().allowed_placements(child, quantity, context)
         if "?" not in quantity or context is None:
             return placements
+        if (
+            child.parent is not None
+            and isinstance(child.parent.node, ast.ExceptHandler)
+            and child.parent_attr == "name"
+            and not _blocks.handler_name_allowed(context)
+        ):
+            return (Placement.NONE,)
         remaining = self._remaining_pattern_names(context)
         if self._is_match_binding_identifier(child):
             if remaining:
@@ -358,6 +368,13 @@ class StdGenerator(AstGenerator):
         stop: bool,
         context: Context,
     ) -> None:
+        if (
+            info.kind == "int"
+            and parent_node is not None
+            and parent_node.parent_signature() == ("comprehension", "is_async")
+        ):
+            place(self.rand.choice(_blocks.async_choices(context)))
+            return
         if (
             info.kind == "identifier"
             and parent_node is not None
@@ -403,6 +420,9 @@ class StdGenerator(AstGenerator):
         p_type = type(par.node).__name__
         p_attr = node.parent_attr
         p_info = (p_type, p_attr)
+
+        if not _blocks.allowed(node, child_name, context):
+            raise Invalid("Compiler block limit exceeded")
 
         if child_name in ("Store", "Del", "Load"):
             return 1
@@ -1556,6 +1576,8 @@ class StdGenerator(AstGenerator):
         elif not (ctx.in_store_target and node_type in ("Tuple", "List", "Starred")):
             ctx.in_store_target = False
 
+        if not _blocks.before(context, ctx, node, attr, index):
+            raise Invalid("Compiler block limit exceeded")
         return ctx
 
     def context_after(
@@ -1567,6 +1589,9 @@ class StdGenerator(AstGenerator):
         index: int | None,
         value,
     ) -> None:
+        if type(node.node).__name__ == "comprehension" and attr == "is_async" and value:
+            if not _blocks.async_loop(context):
+                raise Invalid("Compiler block limit exceeded")
         if not py310plus or not child_context.in_match_case_pattern:
             return
 
@@ -2728,6 +2753,14 @@ class StdGenerator(AstGenerator):
 
         return 0
 
+    def attr_length_bounds(
+        self, node: NodeRef, attr_name: str, context: Context | None
+    ) -> tuple[int, int | None]:
+        minimum, maximum = super().attr_length_bounds(node, attr_name, context)
+        if context is not None:
+            maximum = _blocks.length_max(node, attr_name, context)
+        return minimum, maximum
+
     def none_allowed(self, child: NodeRef) -> bool:
         if (
             sys.version_info >= (3, 10)
@@ -2748,6 +2781,12 @@ class StdGenerator(AstGenerator):
         return True
 
     def attr_order(self, ast_type_name: str, field_names: list[str]) -> list[str]:
+        if ast_type_name in ("Try", "TryStar"):
+            return ["finalbody", "handlers", "body", "orelse"]
+        if ast_type_name in comprehensions:
+            return ["generators"] + [name for name in field_names if name != "generators"]
+        if ast_type_name == "comprehension":
+            return ["is_async"] + [name for name in field_names if name != "is_async"]
         if ast_type_name == "AnnAssign":
             # Generate 'value' before 'target' so that context_before for
             # AnnAssign.target can inspect node.node.value and know whether
