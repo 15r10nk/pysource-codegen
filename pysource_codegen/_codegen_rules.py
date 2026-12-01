@@ -1252,7 +1252,8 @@ class StdGenerator(AstGenerator):
         # --- in_comprehension: inside any comprehension node ---
         if node_type in comprehensions:
             ctx.in_comprehension = True
-        elif is_function_def or node_type == "ClassDef":
+        elif attr == "body" and (is_function_def or node_type == "ClassDef"):
+            # Defaults and annotations are evaluated in the enclosing context.
             ctx.in_comprehension = False
 
         if node_type in comprehensions and attr != "generators":
