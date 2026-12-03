@@ -1,15 +1,45 @@
-"""Find and minimize existing Python source rejected by the generator's checker."""
+"""Find and minimize disagreements between Python validation and the checker."""
 
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import sys
 import tokenize
 import warnings
 from pathlib import Path
 
-from tests.find_valid_source import minimize_if_valid
+from pysource_codegen._codegen import is_valid_ast
+from pysource_minimize import minimize
+from tests._validation import is_valid_python
+
+
+def minimize_source_issue(source: str) -> str | None:
+    def outcomes(candidate: str) -> tuple[bool, bool] | None:
+        try:
+            tree = ast.parse(candidate)
+        except SyntaxError:
+            # There is no AST for the checker to replay.
+            return None
+        return is_valid_python(tree), is_valid_ast(tree)
+
+    original = outcomes(source)
+    if original is None:
+        return None
+    valid_python, checker_accepts = original
+    if valid_python == checker_accepts:
+        return None
+
+    print(
+        f"Mismatch: valid_python={valid_python}, checker_accepts={checker_accepts}",
+        flush=True,
+    )
+    # Parseable source may still fail compilation. Preserve both outcomes,
+    # rather than allowing minimization to switch to the opposite mismatch.
+    return minimize(
+        source, lambda candidate: outcomes(candidate) == original, compilable=False
+    )
 
 
 def main() -> None:
@@ -53,7 +83,7 @@ def main() -> None:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)
-            minimized = minimize_if_valid(source)
+            minimized = minimize_source_issue(source)
         if minimized is None:
             continue
 

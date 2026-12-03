@@ -76,8 +76,8 @@ find_issue()
 
 ## Check existing source
 
-Scan files or directories for valid Python code rejected by the generator's
-checker:
+Scan files or directories for disagreements between Python validation and the
+generator's checker: valid code rejected by the checker, or invalid code it accepts.
 
 ```bash
 uv run -p 3.15 check_source.py path/to/project another_file.py
@@ -85,8 +85,10 @@ uv run -p 3.15 check_source.py path/to/project another_file.py
 
 The first finding is minimized and saved in `tests/valid_source_samples/`.
 Use `--all` to continue scanning after a finding, or `--output DIRECTORY` to
-save samples elsewhere. Run with the Python version you want to check. Source
-must pass the shared compilation and AST round-trip checks; it is never executed.
+save samples elsewhere. Run with the Python version you want to check. Validity
+uses the shared compilation and AST round-trip checks. Minimization preserves
+both the Python validity and the checker result. Source that cannot be parsed
+has no AST to check and is skipped. Source is never executed.
 
 ## Bugs found in other projects:
 
