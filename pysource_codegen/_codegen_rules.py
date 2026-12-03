@@ -2373,9 +2373,27 @@ class StdGenerator(AstGenerator):
                     return node
 
             def search_walrus(self, node: ast.AST) -> None:
-                for n in ast.walk(node):
-                    if isinstance(n, ast.NamedExpr):
-                        self.visit(n.target)
+                # Comprehension walruses mark module names global, without
+                # preventing a subsequent global declaration there.
+                if self.is_module_scope:
+                    return
+                pending = [node]
+                while pending:
+                    current = pending.pop()
+                    if isinstance(current, ast.NamedExpr):
+                        self.visit(current.target)
+                    if isinstance(current, ast.Lambda):
+                        # Defaults use the enclosing scope; the body does not.
+                        pending.extend(
+                            default
+                            for default in [
+                                *current.args.defaults,
+                                *current.args.kw_defaults,
+                            ]
+                            if default is not None
+                        )
+                    else:
+                        pending.extend(ast.iter_child_nodes(current))
 
             def visit_GeneratorExp(
                 self, node: ast.GeneratorExp
@@ -2474,7 +2492,9 @@ class StdGenerator(AstGenerator):
                     # one.  Names referenced only inside the annotation are NOT
                     # "used" in the enclosing scope and therefore must not
                     # prevent a subsequent `global`/`nonlocal` declaration for
-                    # the same name.  Only visit target and value.
+                    # the same name. CPython still propagates comprehension
+                    # walrus bindings into the enclosing function scope.
+                    self.search_walrus(node.annotation)
                     self.visit(node.target)
                     if node.value is not None:
                         self.visit(node.value)
@@ -2482,7 +2502,7 @@ class StdGenerator(AstGenerator):
                 return self.generic_visit(node)
 
             def visit_FunctionDef(
-                self, node: ast.FunctionDef
+                self, node: ast.FunctionDef | ast.AsyncFunctionDef
             ) -> ast.AST | list[ast.AST] | None:
                 if node.name is not None:
                     self.name_assigned(node.name)
@@ -2492,36 +2512,26 @@ class StdGenerator(AstGenerator):
                     *node.args.kw_defaults,
                     *node.decorator_list,
                 ]
-                if not py314plus:
-                    # On 3.14+, returns and arg.annotation are lazy code objects
-                    # (PEP 649): names there are NOT "used" for global/nonlocal.
-                    all_nodes.append(node.returns)
-                    all_nodes += [arg.annotation for arg in arguments(node)]
-
-                for default in all_nodes:
-                    if default is not None:
-                        self.visit(default)
-
-                return node
-
-            def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.AST:
-                self.name_assigned(node.name)
-
-                all_nodes = [
-                    *node.args.defaults,
-                    *node.args.kw_defaults,
-                    *node.decorator_list,
+                annotations = [
+                    node.returns,
+                    *[arg.annotation for arg in arguments(node)],
                 ]
-                if not py314plus:
-                    # On 3.14+, returns and arg.annotation are lazy code objects
-                    # (PEP 649): names there are NOT "used" for global/nonlocal.
-                    all_nodes.append(node.returns)
-                    all_nodes += [arg.annotation for arg in arguments(node)]
+                if py314plus:
+                    # Ignore lazy annotation reads, but mirror CPython's
+                    # escaping comprehension-walrus bindings.
+                    for annotation in annotations:
+                        if annotation is not None:
+                            self.search_walrus(annotation)
+                else:
+                    all_nodes.extend(annotations)
 
                 for default in all_nodes:
                     if default is not None:
                         self.visit(default)
+
                 return node
+
+            visit_AsyncFunctionDef = visit_FunctionDef
 
             def visit_ClassDef(
                 self, node: ast.ClassDef
