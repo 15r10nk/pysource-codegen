@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import __future__
 import ast
 import math
 import sys
@@ -34,6 +35,16 @@ py314plus = (3, 14) <= sys.version_info
 py315plus = (3, 15) <= sys.version_info
 
 comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
+
+
+def _is_future_import(node: ast.AST) -> bool:
+    # Before 3.13 CPython also treats relative __future__ imports as directives.
+    return (
+        isinstance(node, ast.ImportFrom)
+        and node.module == "__future__"
+        and (not py313plus or node.level == 0)
+    )
+
 
 # The expression grammar inside value patterns and mapping keys is deliberately
 # small. Constant values are checked separately by the shared predicate below.
@@ -541,6 +552,10 @@ class StdGenerator(AstGenerator):
     ) -> float | None:
         if not context.can_await:
             raise Invalid
+        if context.future_annotations and (
+            context.in_annotation_return_scope or context.in_ann_assign_annotation
+        ):
+            raise Invalid
         return None
 
     def probability_try_Break(
@@ -852,11 +867,11 @@ class StdGenerator(AstGenerator):
             # nested in a type scope: walrus escapes the comprehension boundary, so it
             # would still target the type scope (which has no function frame).
             raise Invalid
-        if py314plus and (
+        if (py314plus or context.future_annotations) and (
             context.in_annotation_return_scope or context.in_ann_assign_annotation
         ):
-            # PEP 649: arg.annotation / returns / AnnAssign.annotation become lazy code
-            # objects in 3.14+, making := a SyntaxError there.
+            # Lazy (3.14+) and postponed annotations forbid := directly in
+            # arg.annotation / returns / AnnAssign.annotation.
             # ClassDef.bases/keywords are still eager, so walrus is allowed there.
             raise Invalid
         return None
@@ -1041,11 +1056,11 @@ class StdGenerator(AstGenerator):
             # SyntaxError in type scopes (TypeAlias.value, TypeVar.bound, type-param
             # default_value): no generator function frame exists to yield from.
             raise Invalid
-        if py314plus and (
+        if (py314plus or context.future_annotations) and (
             context.in_annotation_return_scope or context.in_ann_assign_annotation
         ):
-            # PEP 649 (3.14+): arg.annotation, returns, and AnnAssign.annotation become
-            # lazy code objects, making yield a SyntaxError there.
+            # Lazy (3.14+) and postponed annotations forbid yield directly in
+            # arg.annotation / returns / AnnAssign.annotation.
             # ClassDef.bases/keywords are still eagerly evaluated, so yield is allowed.
             raise Invalid
         return None
@@ -1078,11 +1093,11 @@ class StdGenerator(AstGenerator):
             # SyntaxError in type scopes (TypeAlias.value, TypeVar.bound, type-param
             # default_value): no generator function frame exists for yield from.
             raise Invalid
-        if py314plus and (
+        if (py314plus or context.future_annotations) and (
             context.in_annotation_return_scope or context.in_ann_assign_annotation
         ):
-            # PEP 649 (3.14+): arg.annotation, returns, and AnnAssign.annotation become
-            # lazy code objects, making yield from a SyntaxError there.
+            # Lazy (3.14+) and postponed annotations forbid yield from directly
+            # in arg.annotation / returns / AnnAssign.annotation.
             # ClassDef.bases/keywords are still eagerly evaluated, so yield from is allowed.
             raise Invalid
         return None
@@ -1589,6 +1604,15 @@ class StdGenerator(AstGenerator):
         index: int | None,
         value,
     ) -> None:
+        if (
+            py310plus
+            and isinstance(node.node, ast.Module)
+            and attr == "body"
+            and isinstance(value, ast.ImportFrom)
+            and _is_future_import(value)
+            and any(alias.name == "annotations" for alias in value.names)
+        ):
+            context.future_annotations = True
         if type(node.node).__name__ == "comprehension" and attr == "is_async" and value:
             if not _blocks.async_loop(context):
                 raise Invalid("Compiler block limit exceeded")
@@ -1726,6 +1750,37 @@ class StdGenerator(AstGenerator):
                 node.module is None and (node.level is None or node.level == 0)
             ):
                 node.level = 1
+
+            if _is_future_import(node):
+                header = p_info == ("Module", "body")
+                if header:
+                    assert node_ref.parent is not None
+                    assert node_ref.parent_attr_index is not None
+                    assert isinstance(node_ref.parent.node, ast.Module)
+                    preceding_statements = node_ref.parent.node.body[
+                        : node_ref.parent_attr_index
+                    ]
+                    for index, statement in enumerate(preceding_statements):
+                        if (
+                            index == 0
+                            and isinstance(statement, ast.Expr)
+                            and isinstance(statement.value, ast.Constant)
+                            and isinstance(statement.value.value, str)
+                        ):
+                            continue
+                        if not _is_future_import(statement):
+                            header = False
+                            break
+                if self.use(
+                    not header
+                    or any(
+                        alias.name not in __future__.all_feature_names
+                        for alias in node.names
+                    )
+                ):
+                    # Keep an ordinary import when it cannot be a compiler
+                    # directive. Replay applies the same repair in the checker.
+                    node.module = "_future"
 
         if sys.version_info >= (3, 15):
             if isinstance(node, (ast.ImportFrom, ast.Import)):
@@ -2322,6 +2377,17 @@ class StdGenerator(AstGenerator):
         return self.fix_nonlocal(node)
 
     def fix_nonlocal(self, node: ast.AST) -> ast.AST:
+        future_annotations = (
+            py310plus
+            and isinstance(node, ast.Module)
+            and any(
+                isinstance(statement, ast.ImportFrom)
+                and _is_future_import(statement)
+                and any(alias.name == "annotations" for alias in statement.names)
+                for statement in node.body
+            )
+        )
+
         class NonLocalFixer(ast.NodeTransformer):
             """
             removes invalid Nonlocals from the class/function
@@ -2486,10 +2552,9 @@ class StdGenerator(AstGenerator):
                         )
                     else:
                         return ast.Pass()
-                if py314plus:
-                    # PEP 649 (3.14+): AnnAssign.annotation is a lazy code
-                    # object evaluated in its own scope, not in the enclosing
-                    # one.  Names referenced only inside the annotation are NOT
+                if py314plus or future_annotations:
+                    # Lazy and postponed annotations do not evaluate reads in
+                    # the enclosing scope. Names referenced only there are NOT
                     # "used" in the enclosing scope and therefore must not
                     # prevent a subsequent `global`/`nonlocal` declaration for
                     # the same name. CPython still propagates comprehension
@@ -2516,7 +2581,7 @@ class StdGenerator(AstGenerator):
                     node.returns,
                     *[arg.annotation for arg in arguments(node)],
                 ]
-                if py314plus:
+                if py314plus or future_annotations:
                     # Ignore lazy annotation reads, but mirror CPython's
                     # escaping comprehension-walrus bindings.
                     for annotation in annotations:

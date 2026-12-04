@@ -135,6 +135,8 @@ class Context:
     # Use this flag when a restriction applies *only* to these PEP-649 positions, not
     # to the broader set covered by in_annotation_scope.
     in_annotation_return_scope: bool = False
+    # Postponed annotations from a preceding future import (Python 3.10+).
+    future_annotations: bool = False
     # Nesting depth of FormattedValue.format_spec in the ancestor chain
     fstring_format_depth: int = 0
     # Nesting depth of FormattedValue.value in the ancestor chain
