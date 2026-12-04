@@ -2122,7 +2122,13 @@ class StdGenerator(AstGenerator):
                 def visit_Lambda(self, node: ast.Lambda) -> ast.Lambda:
                     # Defaults belong to this scope; the body binds its own
                     # walrus targets independently of the comprehension.
-                    self.visit(node.args)
+                    node.args.defaults = [
+                        self.visit(value) for value in node.args.defaults
+                    ]
+                    node.args.kw_defaults = [
+                        self.visit(value) if value is not None else None
+                        for value in node.args.kw_defaults
+                    ]
                     return node
 
                 def visit_NamedExpr(
@@ -2138,58 +2144,70 @@ class StdGenerator(AstGenerator):
             )
             node = transformed
 
-            if py312plus:
-                read_names: set[str] = set()
+            read_names: set[str] = set()
 
-                class ReadBindingFixer(Transformer):
-                    depth = 0
+            class ReadBindingFixer(Transformer):
+                depth = 0
+                in_target = False
 
-                    def generic_visit(self, node: ast.AST) -> ast.AST:
-                        if isinstance(
-                            node,
-                            (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp),
-                        ):
-                            self.depth += 1
-                            try:
-                                return super().generic_visit(node)
-                            finally:
-                                self.depth -= 1
-                        return super().generic_visit(node)
+                def visit_Name(self, node: ast.Name) -> ast.Name:
+                    if self.depth == 0 and self.in_target:
+                        read_names.add(node.id)
+                        if not py312plus:
+                            names.add(node.id)
+                    return node
 
-                    def visit_NamedExpr(self, node: ast.NamedExpr):
-                        forbidden = node.target.id in names
+                def visit_ListComp(self, inner):
+                    if not inner.generators:
+                        return inner
+                    first = inner.generators[0]
+                    # Only the first iterable belongs to the enclosing scope.
+                    if first.iter is not None:
+                        first.iter = self.visit(first.iter)
+                    self.depth += 1
+                    try:
+                        if first.target is not None:
+                            first.target = self.visit(first.target)
+                        first.ifs = [self.visit(condition) for condition in first.ifs]
+                        for generator in inner.generators[1:]:
+                            self.visit(generator)
+                        for field in ("value", "elt", "key"):
+                            value = getattr(inner, field, None)
+                            if value is not None:
+                                setattr(inner, field, self.visit(value))
+                    finally:
+                        self.depth -= 1
+                    return inner
+
+                visit_SetComp = visit_ListComp
+                visit_DictComp = visit_ListComp
+                visit_GeneratorExp = visit_ListComp
+
+                def visit_NamedExpr(self, node: ast.NamedExpr):
+                    forbidden = node.target.id in names
+                    if node.value is not None:
                         node.value = self.visit(node.value)
-                        if use(forbidden):
-                            return node.value
-                        if self.depth == 0 and node.target.id in read_names:
-                            # The first walrus adds DEF_LOCAL to a name already
-                            # marked DEF_COMP_ITER by a target read. CPython
-                            # rejects subsequent walruses, including nested ones.
-                            names.add(node.target.id)
-                        return node
+                    if use(forbidden):
+                        return node.value
+                    if self.depth == 0 and node.target.id in read_names:
+                        # The first walrus adds DEF_LOCAL to a name already
+                        # marked DEF_COMP_ITER by a target read. CPython
+                        # rejects subsequent walruses, including nested ones.
+                        names.add(node.target.id)
+                    return node
 
-                for generator in node.generators:
-                    read_names.update(n.id for n in target_scope_names(generator.target))
-                    generator.ifs = [
-                        ReadBindingFixer().visit(condition) for condition in generator.ifs
-                    ]
-                # The symbol table visits a dict comprehension's value before key.
-                for field in ("value", "elt", "key"):
-                    value = getattr(node, field, None)
-                    if value is not None:
-                        setattr(node, field, ReadBindingFixer().visit(value))
-
-            if not py312plus:
-                # Older compilers also reject walruses after a target read,
-                # even across nested comprehension scopes.
-                for generator in node.generators:
-                    names.update(n.id for n in target_scope_names(generator.target))
-                    generator.ifs = [
-                        Transformer().visit(condition) for condition in generator.ifs
-                    ]
-                for field in ("elt", "key", "value"):
-                    if hasattr(node, field):
-                        setattr(node, field, Transformer().visit(getattr(node, field)))
+            visitor = ReadBindingFixer()
+            for generator in node.generators:
+                visitor.in_target = True
+                if generator.target is not None:
+                    generator.target = visitor.visit(generator.target)
+                visitor.in_target = False
+                generator.ifs = [visitor.visit(condition) for condition in generator.ifs]
+            # The symbol table visits a dict comprehension's value before key.
+            for field in ("value", "elt", "key"):
+                value = getattr(node, field, None)
+                if value is not None:
+                    setattr(node, field, visitor.visit(value))
 
             # A later target read conflicts with an earlier walrus in this
             # scope, but not one inside a nested comprehension or lambda.
