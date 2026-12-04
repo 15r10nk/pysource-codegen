@@ -1647,6 +1647,28 @@ class StdGenerator(AstGenerator):
         self, node: GeneratedValue, node_ref: NodeRef, context: Context
     ) -> GeneratedValue:
         if (
+            node == "__debug__"
+            and node_ref.parent_signature()
+            in (
+                ("FunctionDef", "name"),
+                ("AsyncFunctionDef", "name"),
+                ("ClassDef", "name"),
+                ("arg", "arg"),
+                ("alias", "asname"),
+                ("ExceptHandler", "name"),
+                ("keyword", "arg"),
+                ("MatchAs", "name"),
+                ("MatchStar", "name"),
+                ("MatchMapping", "rest"),
+                ("MatchClass", "kwd_attrs"),
+                ("TypeVar", "name"),
+                ("TypeVarTuple", "name"),
+                ("ParamSpec", "name"),
+            )
+            and self.use()
+        ):
+            return "name_0"
+        if (
             sys.version_info >= (3, 10)
             and isinstance(node, str)
             and node_ref.parent is not None
@@ -1953,6 +1975,26 @@ class StdGenerator(AstGenerator):
                 node.ctx = ast.Store()
             else:
                 node.ctx = ast.Load()
+
+        if (
+            isinstance(node, (ast.Name, ast.Attribute))
+            and (
+                isinstance(node.ctx, ast.Store)
+                or (
+                    isinstance(node.ctx, ast.Del)
+                    and (py314plus or (py310plus and isinstance(node, ast.Name)))
+                )
+            )
+        ):
+            field = "id" if isinstance(node, ast.Name) else "attr"
+            if self.use(getattr(node, field) == "__debug__"):
+                setattr(node, field, "name_0")
+
+        if isinstance(node, ast.alias) and node.asname is None:
+            # With an alias, importing __debug__ is allowed. Without one,
+            # the import binds its name (the first component for import a.b).
+            if self.use(node.name.split(".")[0] == "__debug__"):
+                node.name = "name_0" + node.name[len("__debug__") :]
 
         if (
             isinstance(node, (ast.List, ast.Tuple))
