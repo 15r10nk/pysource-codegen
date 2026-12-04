@@ -18,6 +18,7 @@ from concurrent.futures import Future
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import wait
 from pathlib import Path
+from time import monotonic
 from typing import Callable
 
 from rich.console import Console
@@ -153,6 +154,23 @@ def main() -> None:
     if not args.no_cache:
         args.cache.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(args.cache, timeout=30)
+    cache_batch: list[str] = []
+    last_cache_flush = monotonic()
+
+    def flush_cache(*, force: bool = False) -> None:
+        nonlocal last_cache_flush
+        if connection is None or not cache_batch:
+            return
+        if not force and len(cache_batch) < 100 and monotonic() - last_cache_flush < 1:
+            return
+        with connection:
+            connection.executemany(
+                "INSERT OR IGNORE INTO checked VALUES (?, ?)",
+                ((context, digest) for digest in cache_batch),
+            )
+        cache_batch.clear()
+        last_cache_flush = monotonic()
+
     try:
         cached: set[str] = set()
         if connection is not None:
@@ -169,11 +187,8 @@ def main() -> None:
 
         def remember(digest: str) -> None:
             if connection is not None:
-                # Persist each completed result, including before interruption.
-                with connection:
-                    connection.execute(
-                        "INSERT OR IGNORE INTO checked VALUES (?, ?)", (context, digest)
-                    )
+                cache_batch.append(digest)
+                flush_cache()
             cached.add(digest)
 
         findings = checked = cache_hits = skipped = 0
@@ -199,7 +214,9 @@ def main() -> None:
                 MofNCompleteColumn(),
                 TimeElapsedColumn(),
                 TimeRemainingColumn(),
-                TextColumn("{task.fields[active]}/{task.fields[workers]} active"),
+                TextColumn(
+                    "{task.fields[pending]} pending / {task.fields[workers]} workers"
+                ),
                 TextColumn("{task.fields[cached]} cached"),
                 TextColumn("{task.fields[findings]} found"),
                 console=console,
@@ -207,7 +224,7 @@ def main() -> None:
                 task = progress.add_task(
                     "check-source",
                     total=len(files),
-                    active=0,
+                    pending=0,
                     workers=worker_count,
                     cached=0,
                     findings=0,
@@ -216,7 +233,9 @@ def main() -> None:
 
                 def fill_workers() -> None:
                     nonlocal cache_hits, skipped
-                    while len(pending) < worker_count:
+                    # Keep another task ready per worker while results are
+                    # processed and cache batches are committed.
+                    while len(pending) < 2 * worker_count:
                         file = next(remaining, None)
                         if file is None:
                             break
@@ -244,7 +263,7 @@ def main() -> None:
                         seen.add(digest)
                         future = executor.submit(source_outcomes, source)
                         pending[future] = (file, digest, source)
-                    progress.update(task, active=len(pending))
+                    progress.update(task, pending=len(pending))
 
                 def minimizing(current: int, total: int) -> None:
                     progress.update(
@@ -254,7 +273,8 @@ def main() -> None:
                 fill_workers()
                 stop = False
                 while pending and not stop:
-                    done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                    done, _ = wait(pending, timeout=1, return_when=FIRST_COMPLETED)
+                    flush_cache()
                     for future in done:
                         file, digest, source = pending.pop(future)
                         try:
@@ -267,7 +287,7 @@ def main() -> None:
                                 markup=False,
                             )
                             skipped += 1
-                            progress.update(task, advance=1, active=len(pending))
+                            progress.update(task, advance=1, pending=len(pending))
                             remember(digest)
                             continue
                         except Exception:
@@ -276,7 +296,7 @@ def main() -> None:
                             )
                             raise
                         checked += 1
-                        progress.update(task, advance=1, active=len(pending))
+                        progress.update(task, advance=1, pending=len(pending))
                         if outcomes is not None and outcomes[0] != outcomes[1]:
                             valid_python, checker_accepts = outcomes
                             console.print(
@@ -285,6 +305,7 @@ def main() -> None:
                                 markup=False,
                             )
                             progress.update(task, description="minimize")
+                            flush_cache(force=True)
                             minimized = minimize_source_issue(
                                 source, original=outcomes, progress_callback=minimizing
                             )
@@ -306,17 +327,21 @@ def main() -> None:
                             break
                     if not stop:
                         fill_workers()
-                progress.update(task, active=0)
+                progress.update(task, pending=0)
         except KeyboardInterrupt:
             interrupted = True
             console.print("Interrupted; completed checks are cached.")
         finally:
             for future in pending:
                 future.cancel()
-            if pending and hasattr(executor, "terminate_workers"):
-                executor.terminate_workers()
-            else:
-                executor.shutdown(wait=True, cancel_futures=True)
+            try:
+                # Flush before waiting for workers, including on Ctrl+C or errors.
+                flush_cache(force=True)
+            finally:
+                if pending and hasattr(executor, "terminate_workers"):
+                    executor.terminate_workers()
+                else:
+                    executor.shutdown(wait=True, cancel_futures=True)
         console.print(
             f"Checked {checked} file(s), {cache_hits} cached/duplicate, "
             f"{skipped} skipped. Found {findings} sample(s)."
@@ -325,7 +350,10 @@ def main() -> None:
             raise SystemExit(130)
     finally:
         if connection is not None:
-            connection.close()
+            try:
+                flush_cache(force=True)
+            finally:
+                connection.close()
 
 
 if __name__ == "__main__":
