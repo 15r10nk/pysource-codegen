@@ -852,7 +852,7 @@ class StdGenerator(AstGenerator):
         p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
-        if p_info == ("comprehension", "iter"):
+        if context.in_comprehension_iter:
             raise Invalid
         if context.in_comprehension and context.in_class_not_function:
             # SyntaxError: assignment expression within a comprehension cannot be used in a class body
@@ -1108,6 +1108,8 @@ class StdGenerator(AstGenerator):
         node_type = type(node.node).__name__
         is_function_def = node_type in ("FunctionDef", "AsyncFunctionDef", "Lambda")
         ctx = context.copy()
+        if (node_type, attr) == ("comprehension", "iter"):
+            ctx.in_comprehension_iter = True
         if node_type == "MatchAs":
             ctx.match_as_has_name = bool(self._remaining_pattern_names(context))
 
@@ -2063,7 +2065,7 @@ class StdGenerator(AstGenerator):
             and self.use()
         ):
             # SyntaxError: assignment expression cannot rebind comprehension iteration variable 'name_3'
-            # Guard against None targets/iters: these can occur when an
+            # Guard against None targets: these can occur when an
             # invalid_option path generates a comprehension in a context where
             # all store-target options are simultaneously forbidden (e.g. inside
             # MatchValue + UnaryOp), leaving the field unset (None).
@@ -2073,16 +2075,19 @@ class StdGenerator(AstGenerator):
                 if c.target is not None
                 for n in ast.walk(c.target)
                 if isinstance(n, ast.Name)
-            } | {
-                n.id
-                for c in node.generators
-                if c.iter is not None
-                for n in ast.walk(c.iter)
-                if isinstance(n, ast.Name)
+                # Before 3.12 CPython also counts reads in attribute/subscript
+                # targets as iteration variables.
+                and (not py312plus or isinstance(n.ctx, ast.Store))
             }
             use = self.use
 
             class Transformer(ast.NodeTransformer):
+                def visit_Lambda(self, node: ast.Lambda) -> ast.Lambda:
+                    # Defaults belong to this scope; the body binds its own
+                    # walrus targets independently of the comprehension.
+                    self.visit(node.args)
+                    return node
+
                 def visit_NamedExpr(
                     self, node: ast.NamedExpr
                 ) -> ast.AST | list[ast.AST] | None:

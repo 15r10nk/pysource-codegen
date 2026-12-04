@@ -84,6 +84,9 @@ class Context:
     in_comprehension: bool = False
     # The implicit comprehension scope excludes the first iterable expression.
     in_comprehension_scope: bool = False
+    # Walrus expressions are forbidden throughout a comprehension iterable,
+    # including inside nested lambdas and comprehensions.
+    in_comprehension_iter: bool = False
     # True inside ClassDef.body but NOT inside a nested function/lambda
     in_class_not_function: bool = False
     # True inside any annotation-like position: ClassDef.bases/keywords,
