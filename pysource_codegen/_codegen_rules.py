@@ -2069,19 +2069,56 @@ class StdGenerator(AstGenerator):
             # invalid_option path generates a comprehension in a context where
             # all store-target options are simultaneously forbidden (e.g. inside
             # MatchValue + UnaryOp), leaving the field unset (None).
-            names = {
+            def target_scope_names(target: ast.AST | None) -> list[ast.Name]:
+                result = []
+                pending = [target]
+                while pending:
+                    current = pending.pop()
+                    if isinstance(current, ast.Name):
+                        result.append(current)
+                    elif isinstance(current, ast.Lambda):
+                        pending.extend(
+                            default
+                            for default in [
+                                *current.args.defaults,
+                                *current.args.kw_defaults,
+                            ]
+                            if default is not None
+                        )
+                    elif isinstance(
+                        current,
+                        (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp),
+                    ):
+                        if current.generators:
+                            pending.append(current.generators[0].iter)
+                    elif current is not None:
+                        pending.extend(ast.iter_child_nodes(current))
+                return result
+
+            binding_names = {
                 n.id
                 for c in node.generators
-                if c.target is not None
-                for n in ast.walk(c.target)
-                if isinstance(n, ast.Name)
-                # Before 3.12 CPython also counts reads in attribute/subscript
-                # targets as iteration variables.
-                and (not py312plus or isinstance(n.ctx, ast.Store))
+                for n in target_scope_names(c.target)
+                if isinstance(n.ctx, ast.Store)
             }
+            names = set(binding_names)
             use = self.use
+            filter_only = False
 
             class Transformer(ast.NodeTransformer):
+                def visit_ListComp(self, node):
+                    if not filter_only:
+                        return self.generic_visit(node)
+                    # A nested comprehension does not mark its parent scope's
+                    # names global/nonlocal. Its first iterable runs outside it.
+                    if node.generators:
+                        node.generators[0].iter = self.visit(node.generators[0].iter)
+                    return node
+
+                visit_SetComp = visit_ListComp
+                visit_DictComp = visit_ListComp
+                visit_GeneratorExp = visit_ListComp
+
                 def visit_Lambda(self, node: ast.Lambda) -> ast.Lambda:
                     # Defaults belong to this scope; the body binds its own
                     # walrus targets independently of the comprehension.
@@ -2096,8 +2133,32 @@ class StdGenerator(AstGenerator):
                     return self.generic_visit(node)
 
             transformed = Transformer().visit(node)
-            assert isinstance(transformed, ast.AST)
+            assert isinstance(
+                transformed, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+            )
             node = transformed
+
+            if not py312plus:
+                # Older compilers also reject walruses after a target read,
+                # even across nested comprehension scopes.
+                for generator in node.generators:
+                    names.update(n.id for n in target_scope_names(generator.target))
+                    generator.ifs = [
+                        Transformer().visit(condition) for condition in generator.ifs
+                    ]
+                for field in ("elt", "key", "value"):
+                    if hasattr(node, field):
+                        setattr(node, field, Transformer().visit(getattr(node, field)))
+
+            # A later target read conflicts with an earlier walrus in this
+            # scope, but not one inside a nested comprehension or lambda.
+            names = set(binding_names)
+            filter_only = True
+            for generator in reversed(node.generators):
+                generator.ifs = [
+                    Transformer().visit(condition) for condition in generator.ifs
+                ]
+                names.update(n.id for n in target_scope_names(generator.target))
 
         # pattern matching
         if sys.version_info >= (3, 10):
