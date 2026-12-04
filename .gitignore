@@ -8,3 +8,5 @@ dist
 venv*
 checked_valid_source_files
 uv.lock
+
+.check_source_cache.sqlite3*

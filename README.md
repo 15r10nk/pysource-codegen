@@ -90,6 +90,14 @@ uses the shared compilation and AST round-trip checks. Minimization preserves
 both the Python validity and the checker result. Source that cannot be parsed
 has no AST to check and is skipped. Source is never executed.
 
+Checks run in parallel using the available CPUs; use `--workers N` to limit them.
+Rich shows file progress, active workers, cache hits, findings and minimization
+progress. Completed checks are stored incrementally in a SQLite content-hash
+cache, so unchanged and duplicate files are skipped on subsequent runs. The
+cache is invalidated when the interpreter or validation tools change. Use
+`--cache FILE` for a different cache location or `--no-cache` to force a fresh scan.
+
+
 ## Bugs found in other projects:
 
 ### black

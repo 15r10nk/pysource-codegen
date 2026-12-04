@@ -5,41 +5,99 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import importlib.util
+import io
+import multiprocessing
+import os
+import sqlite3
 import sys
 import tokenize
 import warnings
+from concurrent.futures import FIRST_COMPLETED
+from concurrent.futures import Future
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import wait
 from pathlib import Path
+from typing import Callable
+
+from rich.console import Console
+from rich.progress import BarColumn
+from rich.progress import MofNCompleteColumn
+from rich.progress import Progress
+from rich.progress import SpinnerColumn
+from rich.progress import TextColumn
+from rich.progress import TimeElapsedColumn
+from rich.progress import TimeRemainingColumn
 
 from pysource_codegen._codegen import is_valid_ast
 from pysource_minimize import minimize
 from tests._validation import is_valid_python
 
 
-def minimize_source_issue(source: str) -> str | None:
-    def outcomes(candidate: str) -> tuple[bool, bool] | None:
+def source_outcomes(source: str) -> tuple[bool, bool] | None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
         try:
-            tree = ast.parse(candidate)
+            tree = ast.parse(source)
         except SyntaxError:
             # There is no AST for the checker to replay.
             return None
         return is_valid_python(tree), is_valid_ast(tree)
 
-    original = outcomes(source)
+
+def minimize_source_issue(
+    source: str,
+    *,
+    original: tuple[bool, bool] | None = None,
+    progress_callback: Callable[[int, int], None] = lambda current, total: None,
+) -> str | None:
+    if original is None:
+        original = source_outcomes(source)
     if original is None:
         return None
     valid_python, checker_accepts = original
     if valid_python == checker_accepts:
         return None
 
-    print(
-        f"Mismatch: valid_python={valid_python}, checker_accepts={checker_accepts}",
-        flush=True,
-    )
     # Parseable source may still fail compilation. Preserve both outcomes,
     # rather than allowing minimization to switch to the opposite mismatch.
-    return minimize(
-        source, lambda candidate: outcomes(candidate) == original, compilable=False
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        return minimize(
+            source,
+            lambda candidate: source_outcomes(candidate) == original,
+            compilable=False,
+            progress_callback=progress_callback,
+        )
+
+
+def cache_context() -> str:
+    """Invalidate cached results when the compiler or validation code changes."""
+    digest = hashlib.sha256()
+    interpreter = Path(sys.executable).stat()
+    digest.update(
+        repr(
+            (
+                sys.implementation.name,
+                sys.version,
+                sys.flags.optimize,
+                interpreter.st_size,
+                interpreter.st_mtime_ns,
+            )
+        ).encode()
     )
+    for file in (Path(__file__), Path(__file__).parent / "tests" / "_validation.py"):
+        digest.update(file.read_bytes())
+    for package in ("pysource_codegen", "pysource_minimize", "ast_decompiler"):
+        spec = importlib.util.find_spec(package)
+        if spec is None or spec.origin is None:
+            continue
+        root = Path(spec.origin).parent
+        digest.update(package.encode())
+        for file in sorted(root.rglob("*.py")):
+            digest.update(str(file.relative_to(root)).encode())
+            digest.update(file.read_bytes())
+    return digest.hexdigest()
 
 
 def main() -> None:
@@ -58,46 +116,205 @@ def main() -> None:
         action="store_true",
         help="Continue after a finding (default: stop at first)",
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=os.cpu_count() or 1,
+        help="Number of parallel checking processes (default: CPU count)",
+    )
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        default=Path(__file__).parent / ".check_source_cache.sqlite3",
+        help="Persistent content-hash cache",
+    )
+    parser.add_argument(
+        "--no-cache", action="store_true", help="Ignore the persistent cache"
+    )
     args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
 
+    console = Console()
     files: set[Path] = set()
-    for path in args.paths:
-        if path.is_file():
-            files.add(path.resolve())
-        elif path.is_dir():
-            files.update(
-                file.resolve() for file in path.rglob("*.py") if file.is_file()
+    with console.status("Collecting Python files..."):
+        for path in args.paths:
+            if path.is_file():
+                files.add(path.resolve())
+            elif path.is_dir():
+                files.update(
+                    file.resolve() for file in path.rglob("*.py") if file.is_file()
+                )
+            else:
+                parser.error(f"Path does not exist: {path}")
+
+    context = cache_context()
+    connection = None
+    if not args.no_cache:
+        args.cache.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(args.cache, timeout=30)
+    try:
+        cached: set[str] = set()
+        if connection is not None:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS checked "
+                "(context TEXT, digest TEXT, PRIMARY KEY (context, digest))"
             )
-        else:
-            parser.error(f"Path does not exist: {path}")
+            cached.update(
+                row[0]
+                for row in connection.execute(
+                    "SELECT digest FROM checked WHERE context = ?", (context,)
+                )
+            )
 
-    findings = 0
-    for file in sorted(files):
-        print(f"Checking {file}", flush=True)
-        try:
-            with tokenize.open(file) as source_file:
-                source = source_file.read()
-        except (OSError, UnicodeError, SyntaxError) as error:
-            print(f"Skipping {file}: {error}", file=sys.stderr)
-            continue
+        def remember(digest: str) -> None:
+            if connection is not None:
+                # Persist each completed result, including before interruption.
+                with connection:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO checked VALUES (?, ?)", (context, digest)
+                    )
+            cached.add(digest)
 
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", SyntaxWarning)
-            minimized = minimize_source_issue(source)
-        if minimized is None:
-            continue
-
-        args.output.mkdir(parents=True, exist_ok=True)
-        sample = (
-            args.output / f"{hashlib.sha256(minimized.encode('utf-8')).hexdigest()}.py"
+        findings = checked = cache_hits = skipped = 0
+        seen: set[str] = set()
+        # A separate server avoids forking Rich's refresh thread on POSIX.
+        start_method = (
+            "forkserver"
+            if "forkserver" in multiprocessing.get_all_start_methods()
+            else "spawn"
         )
-        sample.write_text(minimized, encoding="utf-8")
-        print(f"Saved sample: {sample}")
-        findings += 1
-        if not args.all:
-            break
+        worker_count = min(args.workers, max(len(files), 1))
+        executor = ProcessPoolExecutor(
+            max_workers=worker_count,
+            mp_context=multiprocessing.get_context(start_method),
+        )
+        pending: dict[Future[tuple[bool, bool] | None], tuple[Path, str, str]] = {}
+        interrupted = False
+        try:
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("{task.description}", markup=False),
+                BarColumn(),
+                MofNCompleteColumn(),
+                TimeElapsedColumn(),
+                TimeRemainingColumn(),
+                TextColumn("{task.fields[active]}/{task.fields[workers]} active"),
+                TextColumn("{task.fields[cached]} cached"),
+                TextColumn("{task.fields[findings]} found"),
+                console=console,
+            ) as progress:
+                task = progress.add_task(
+                    "check-source",
+                    total=len(files),
+                    active=0,
+                    workers=worker_count,
+                    cached=0,
+                    findings=0,
+                )
+                remaining = iter(sorted(files))
 
-    print(f"Found {findings} sample(s).")
+                def fill_workers() -> None:
+                    nonlocal cache_hits, skipped
+                    while len(pending) < worker_count:
+                        file = next(remaining, None)
+                        if file is None:
+                            break
+                        try:
+                            data = file.read_bytes()
+                            digest = hashlib.sha256(data).hexdigest()
+                            if digest in cached or digest in seen:
+                                cache_hits += 1
+                                progress.update(task, advance=1, cached=cache_hits)
+                                continue
+                            encoding, _ = tokenize.detect_encoding(
+                                io.BytesIO(data).readline
+                            )
+                            source = data.decode(encoding)
+                        except (
+                            OSError,
+                            UnicodeError,
+                            SyntaxError,
+                            LookupError,
+                        ) as error:
+                            console.print(f"Skipping {file}: {error}", markup=False)
+                            skipped += 1
+                            progress.advance(task)
+                            continue
+                        seen.add(digest)
+                        future = executor.submit(source_outcomes, source)
+                        pending[future] = (file, digest, source)
+                    progress.update(task, active=len(pending))
+
+                def minimizing(current: int, total: int) -> None:
+                    progress.update(
+                        task, description=f"minimize: {current}/{total} nodes"
+                    )
+
+                fill_workers()
+                stop = False
+                while pending and not stop:
+                    done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        file, digest, source = pending.pop(future)
+                        try:
+                            outcomes = future.result()
+                        except Exception:
+                            console.print(
+                                f"Worker failed while checking {file}", markup=False
+                            )
+                            raise
+                        checked += 1
+                        progress.update(task, advance=1, active=len(pending))
+                        if outcomes is not None and outcomes[0] != outcomes[1]:
+                            valid_python, checker_accepts = outcomes
+                            console.print(
+                                f"Mismatch in {file}: valid_python={valid_python}, "
+                                f"checker_accepts={checker_accepts}",
+                                markup=False,
+                            )
+                            progress.update(task, description="minimize")
+                            minimized = minimize_source_issue(
+                                source, original=outcomes, progress_callback=minimizing
+                            )
+                            assert minimized is not None
+                            args.output.mkdir(parents=True, exist_ok=True)
+                            sample = (
+                                args.output
+                                / f"{hashlib.sha256(minimized.encode('utf-8')).hexdigest()}.py"
+                            )
+                            sample.write_text(minimized, encoding="utf-8")
+                            console.print(f"Saved sample: {sample}", markup=False)
+                            findings += 1
+                            progress.update(
+                                task, description="check-source", findings=findings
+                            )
+                            stop = not args.all
+                        remember(digest)
+                        if stop:
+                            break
+                    if not stop:
+                        fill_workers()
+                progress.update(task, active=0)
+        except KeyboardInterrupt:
+            interrupted = True
+            console.print("Interrupted; completed checks are cached.")
+        finally:
+            for future in pending:
+                future.cancel()
+            if pending and hasattr(executor, "terminate_workers"):
+                executor.terminate_workers()
+            else:
+                executor.shutdown(wait=True, cancel_futures=True)
+        console.print(
+            f"Checked {checked} file(s), {cache_hits} cached/duplicate, "
+            f"{skipped} unreadable. Found {findings} sample(s)."
+        )
+        if interrupted:
+            raise SystemExit(130)
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 if __name__ == "__main__":
