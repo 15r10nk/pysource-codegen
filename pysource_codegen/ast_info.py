@@ -13,7 +13,7 @@ from .types import UnionNodeType
 
 # Narrow, reusable aliases for literals used in the type model
 BuiltinKind = Literal["identifier", "int", "string", "constant"]
-FieldQuantity = Literal["?", "*", ""]
+FieldQuantity = Literal["?", "*", "*?", ""]
 
 
 type_infos: dict[str, NodeType | BuiltinNodeType | UnionNodeType] = {}
@@ -50,6 +50,15 @@ def get_info(name: str) -> NodeType | BuiltinNodeType | UnionNodeType:
                         while (last := field_type[-1]) in "*?":
                             quantity = last + quantity
                             field_type = field_type[:-1]
+
+                        # The ASDL docstrings omit nullable sequence elements:
+                        # required keyword-only parameters and dictionary
+                        # unpacking both use None instead of an expression.
+                        if (type_name, field_name) in (
+                            ("arguments", "kw_defaults"),
+                            ("Dict", "keys"),
+                        ):
+                            quantity = "*?"
 
                         nt_node.fields[field_name] = (
                             field_type,

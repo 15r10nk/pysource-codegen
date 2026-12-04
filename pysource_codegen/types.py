@@ -12,7 +12,7 @@ from typing import Union
 class NodeType:
     fields: Dict[
         str,
-        Tuple[str, Literal["?", "*", ""]],
+        Tuple[str, Literal["?", "*", "*?", ""]],
     ]
     ast_type: Type[ast.AST]
 
