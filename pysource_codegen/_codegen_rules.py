@@ -2138,6 +2138,47 @@ class StdGenerator(AstGenerator):
             )
             node = transformed
 
+            if py312plus:
+                read_names: set[str] = set()
+
+                class ReadBindingFixer(Transformer):
+                    depth = 0
+
+                    def generic_visit(self, node: ast.AST) -> ast.AST:
+                        if isinstance(
+                            node,
+                            (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp),
+                        ):
+                            self.depth += 1
+                            try:
+                                return super().generic_visit(node)
+                            finally:
+                                self.depth -= 1
+                        return super().generic_visit(node)
+
+                    def visit_NamedExpr(self, node: ast.NamedExpr):
+                        forbidden = node.target.id in names
+                        node.value = self.visit(node.value)
+                        if use(forbidden):
+                            return node.value
+                        if self.depth == 0 and node.target.id in read_names:
+                            # The first walrus adds DEF_LOCAL to a name already
+                            # marked DEF_COMP_ITER by a target read. CPython
+                            # rejects subsequent walruses, including nested ones.
+                            names.add(node.target.id)
+                        return node
+
+                for generator in node.generators:
+                    read_names.update(n.id for n in target_scope_names(generator.target))
+                    generator.ifs = [
+                        ReadBindingFixer().visit(condition) for condition in generator.ifs
+                    ]
+                # The symbol table visits a dict comprehension's value before key.
+                for field in ("value", "elt", "key"):
+                    value = getattr(node, field, None)
+                    if value is not None:
+                        setattr(node, field, ReadBindingFixer().visit(value))
+
             if not py312plus:
                 # Older compilers also reject walruses after a target read,
                 # even across nested comprehension scopes.
