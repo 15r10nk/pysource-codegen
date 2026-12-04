@@ -259,6 +259,17 @@ def main() -> None:
                         file, digest, source = pending.pop(future)
                         try:
                             outcomes = future.result()
+                        except RecursionError:
+                            # A deep tree can exceed the parser/replay stack.
+                            # This is no verdict on the represented program.
+                            console.print(
+                                f"Skipping {file}: Python recursion limit exceeded",
+                                markup=False,
+                            )
+                            skipped += 1
+                            progress.update(task, advance=1, active=len(pending))
+                            remember(digest)
+                            continue
                         except Exception:
                             console.print(
                                 f"Worker failed while checking {file}", markup=False
@@ -308,7 +319,7 @@ def main() -> None:
                 executor.shutdown(wait=True, cancel_futures=True)
         console.print(
             f"Checked {checked} file(s), {cache_hits} cached/duplicate, "
-            f"{skipped} unreadable. Found {findings} sample(s)."
+            f"{skipped} skipped. Found {findings} sample(s)."
         )
         if interrupted:
             raise SystemExit(130)
