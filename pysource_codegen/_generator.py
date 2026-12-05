@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import ast
 import random
-import sys
 from dataclasses import dataclass
 from dataclasses import field
-from dataclasses import fields as _dc_fields
 from dataclasses import replace
 from enum import auto
 from enum import Enum
@@ -31,15 +29,13 @@ class Placement(Enum):
     NONE = auto()
 
 
-_dataclass_slots: dict = {"slots": True} if sys.version_info >= (3, 10) else {}
-
-
-@dataclass(**_dataclass_slots)
+@dataclass
 class Context:
     """Mutable scope-tracking context threaded through the generator.
 
     Copied once per context_before call; the copy is then mutated in place.
-    Requires Python 3.10+ (dataclass slots=True).
+    Scalar flags are private to the child. Block budgets and capture plans are
+    deliberately shared; copying those would lose constraints between siblings.
     """
 
     blocks: BlockBudget = field(default_factory=BlockBudget)
@@ -171,12 +167,8 @@ class Context:
 
     def copy(self) -> Context:
         new = Context.__new__(Context)
-        for name in _CONTEXT_FIELD_NAMES:
-            object.__setattr__(new, name, getattr(self, name))
+        new.__dict__ = self.__dict__.copy()
         return new
-
-
-_CONTEXT_FIELD_NAMES: tuple[str, ...] = tuple(f.name for f in _dc_fields(Context))
 
 
 @dataclass
