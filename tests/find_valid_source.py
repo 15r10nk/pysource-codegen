@@ -43,6 +43,8 @@ def probe_valid_source(seed: int) -> str | None:
         current_index: int = 0
 
         class TestGenerator(StdGenerator):
+            inspect_all_alternatives = True
+
             def use(self: Any, condition: bool = True) -> bool:
                 nonlocal current_index
                 nonlocal ignored_something

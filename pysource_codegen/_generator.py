@@ -267,6 +267,12 @@ def parents_of(node: NodeRef | None) -> list[tuple[str, str]]:
 
 
 class AstGenerator:
+    # Probes need the full candidate list, including forbidden alternatives.
+    inspect_all_alternatives = False
+    terminal_preferences = (
+        "Name", "MatchValue", "MatchSingleton", "Constant", "MatchAs", "Pass"
+    )
+
     def __init__(
         self,
         seed: int | float | str | bytes | bytearray | None = None,
@@ -533,6 +539,11 @@ class AstGenerator:
         stop: bool,
         context: Context,
     ) -> None:
+        if stop and not self.inspect_all_alternatives:
+            for final in self.terminal_preferences:
+                if final in info.options and self.probability(parent_node, final, context):
+                    self.generate_impl(place, parent_node, final, depth, context)
+                    return
 
         options_list = [
             (option, self.probability(parent_node, option, context))
@@ -552,14 +563,7 @@ class AstGenerator:
 
         options = dict(options_list)
         if stop:
-            for final in (
-                "Name",
-                "MatchValue",
-                "MatchSingleton",
-                "Constant",
-                "MatchAs",
-                "Pass",
-            ):
+            for final in self.terminal_preferences:
                 if options.get(final, 0) != 0:
                     options = {final: 1}
                     break
