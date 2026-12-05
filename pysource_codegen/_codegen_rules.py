@@ -380,6 +380,12 @@ class StdGenerator(AstGenerator):
         context: Context,
     ) -> None:
         if (
+            info.kind == "string"
+            and parent_node.parent_signature() == ("Constant", "kind")
+        ):
+            place("u")
+            return
+        if (
             info.kind == "int"
             and parent_node is not None
             and parent_node.parent_signature() == ("comprehension", "is_async")
@@ -1840,13 +1846,10 @@ class StdGenerator(AstGenerator):
             node.simple = int(bool(node.simple))
 
         if isinstance(node, ast.Constant):
-            # TODO: what is Constant.kind
-            # Constant.kind can be u for unicode strings
-            allowed_kind: list[str | None] = [None]
-            if isinstance(node.value, str):
-                allowed_kind.append("u")
-            if node.kind not in allowed_kind:
-                node.kind = allowed_kind[hash(node.kind) % len(allowed_kind)]
+            # Only strings can retain the legacy Unicode literal prefix.
+            # Normalization must not depend on process-randomized hashes.
+            if node.kind != "u" or not isinstance(node.value, str):
+                node.kind = None
 
             if (
                 not py312plus
