@@ -107,4 +107,7 @@ class AstChecker(StdGenerator):
             and not isinstance(target_node.node, str)
         ) or (info.kind == "int" and not isinstance(target_node.node, int)):
             raise _InvalidTree()
+        choices = self.builtin_choices(parent_node, context)
+        if choices is not None and target_node.node not in choices:
+            raise _InvalidTree()
         place(target_node.node)

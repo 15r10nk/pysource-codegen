@@ -581,6 +581,12 @@ class AstGenerator:
             context,
         )
 
+    def builtin_choices(
+        self, child: NodeRef, context: Context
+    ) -> tuple[str | int, ...] | None:
+        """Finite allowed leaf values, or None for an unrestricted builtin."""
+        return None
+
     def generate_BuiltinNodeType(
         self,
         place: Callable[[GeneratedValue], NodeRef],
@@ -591,6 +597,11 @@ class AstGenerator:
         stop: bool,
         context: Context,
     ) -> None:
+
+        choices = self.builtin_choices(parent_node, context) if parent_node else None
+        if choices is not None and self.use():
+            place(choices[0] if len(choices) == 1 else self.rand.choice(choices))
+            return
 
         result: str | int | float | bytes | bool | None
         if info.kind == "identifier":

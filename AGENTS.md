@@ -95,8 +95,9 @@ Abstract base class for generation.  Subclasses override hooks:
 | `min_attr_length(type_name, attr_name)` | Minimum list length for an attribute |
 | `none_allowed(parent, parents)` | Whether a `?`-quantity field may be `None` here |
 | `allowed_placements(child, quantity, context)` | Shared allowed decisions for fields (`Placement.CHILD` or `Placement.NONE`) |
+| `builtin_choices(child, context)` | Shared finite allowed leaf values, or `None` for an unrestricted builtin |
 | `prepare_node(node, context, attr_length, stop)` | Plan capture-bearing child slots using the chosen list lengths |
-| `use()` | Guard hook for optional fix-up steps (mocked in tests to explore edge cases) |
+| `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
 | `_should_place_none(child_node_ref, quantity, parent_node, parents)` | Whether to place `None` for an optional field (overridden in `AstChecker`) |
 | `attr_length_provider(parent_node)` | Returns a closure `(attr_name, stop) → int` for list lengths |
 
@@ -121,7 +122,9 @@ Scope-name collection, nonlocal analysis and annotation cleanup reuse this walk.
 
 The production subclass.  Contains all the rules that make the generated code compilable:
 - `probability_try` — encodes ~500 lines of AST grammar constraints (scope, f-strings, delete targets, comprehension restrictions, match statements, …).
-- `fix` — repairs `ctx` (Load/Store/Del), conversion flags, starred unpacking, unique argument names, nonlocal/global scoping, …
+- `allowed_placements`, `builtin_choices`, `probability_try` — select and check
+  local field constraints, including expression contexts and conversion flags.
+- `fix` — remaining structural repairs, including starred unpacking and unique argument names.
 - `fix_result` — repairs the whole tree after generation (nonlocal hoisting, walrus scope, …).
 - `same_length` — enforces same-length pairs for `Compare`, `Dict`, `MatchClass`, `MatchMapping`, `arguments`.
 
@@ -133,7 +136,8 @@ A deterministic checker built on top of `StdGenerator`.  Given an existing `tree
 - `attr_length_provider` reads lengths directly from the target tree, enforcing `same_length` constraints.
 - `_should_place_none` checks whether the target field is actually `None` and validates that decision against the shared `allowed_placements` rules.
 - `_choose_match_names` reads capture allocations from the target; the inherited `_split_required_match_names` validates them using the same bounds as random generation.
-- `generate_BuiltinNodeType` copies the leaf value from the target.
+- `generate_BuiltinNodeType` checks the builtin type and any shared
+  `builtin_choices` restriction before copying the leaf value from the target.
 - Invalid trees (wrong lengths, missing attributes, etc.) surface as `_InvalidTree`, `AttributeError`, or `IndexError` → `check()` returns `False`.
 
 ### `is_valid_ast`  (`_codegen.py`)
@@ -197,7 +201,10 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 
 1. **Grammar constraints** go in `StdGenerator.probability_try` (`_codegen_rules.py`).  `raise Invalid` forbids a child; returning a positive float allows it.  The `inside()` helper checks the ancestor chain.
 
-2. **Post-placement fixes** go in `StdGenerator.fix`.  Receives the node and its parent context.
+2. **Local field constraints** use `allowed_placements`, `builtin_choices`, or
+   `probability_try`: generation selects permitted values and the checker checks
+   those same rules. Prefer these over adding post-placement repairs to `fix`.
+   Remaining repairs receive the node and its parent context.
 
 3. **Whole-tree fixes** go in `StdGenerator.fix_result`.
 

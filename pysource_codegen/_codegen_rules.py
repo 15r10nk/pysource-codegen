@@ -150,30 +150,12 @@ class StdGenerator(AstGenerator):
     ]
 
     def use(self, condition: bool = True) -> bool:
-        """
-        Guards a post-generation fix-up step inside ``fix()``.
+        """Apply a restriction unless the valid-source search disables it.
 
-        Accepts an optional ``condition`` argument.  In normal generation this
-        returns ``condition`` directly, so ``use(False)`` short-circuits a
-        fix-up whose guard is already ``False`` without consuming a probe slot.
-
-        During valid-source search (``tests.find_valid_source``) it is overridden so that it
-        returns ``False`` exactly **once** per generation run *and only when
-        ``condition`` is ``True``*, systematically skipping each reachable
-        fix-up in turn.  The resulting AST is then:
-
-        1. Passed to ``compile()`` — if it raises ``SyntaxError`` the skipped
-           fix-up is load-bearing and the variant is discarded.
-        2. If it compiles, ``is_valid_ast()`` (the ``AstChecker``) is run on it.
-           If the checker returns ``False`` on a tree that *does* compile, a bug
-           has been found: the checker wrongly rejects valid Python.  The source
-           is saved as a new ``tests/valid_source_samples/`` entry.
-
-        In other words, ``use(condition)`` turns every fix-up branch into a
-        probe: skipping it once explores the space of "unfixed but still valid"
-        ASTs that the normal generator would never produce, hunting for checker
-        blind spots.  The ``condition`` argument prevents wasting probe slots on
-        branches whose guard is already ``False``.
+        Restrictions include field choices, placements and remaining repairs.
+        The probe generator returns False for exactly one reachable decision
+        per run, then tests whether the resulting source is valid Python but
+        rejected by the checker. False conditions consume no probe slot.
         """
         return condition
 
@@ -344,6 +326,37 @@ class StdGenerator(AstGenerator):
         placements = super().allowed_placements(child, quantity, context)
         if "?" not in quantity or context is None:
             return placements
+        assert child.parent is not None
+        parent = child.parent.node
+        position = child.parent_signature()
+        # Older ASDL docstrings mark conversion optional, but the canonical
+        # representation always uses an integer (-1 means no conversion).
+        if position in (
+            ("FormattedValue", "conversion"),
+            ("Interpolation", "conversion"),
+        ) and self.use():
+            return (Placement.CHILD,)
+        # These fields have no source representation at the given position.
+        # Restrict placement before generating a child instead of deleting it.
+        force_none = child.parent_attr == "type_comment"
+        if isinstance(parent, ast.ExceptHandler) and child.parent_attr == "name":
+            force_none = parent.type is None
+        elif isinstance(parent, ast.Raise) and child.parent_attr == "cause":
+            force_none = parent.exc is None
+        elif isinstance(parent, ast.Constant) and child.parent_attr == "kind":
+            force_none = not isinstance(parent.value, str) or (
+                child.parent.parent_signature()
+                in (("JoinedStr", "values"), ("TemplateStr", "values"))
+            )
+        elif position == ("arg", "annotation"):
+            arguments_ref = child.parent.parent
+            force_none = (
+                arguments_ref is not None
+                and arguments_ref.parent is not None
+                and isinstance(arguments_ref.parent.node, ast.Lambda)
+            )
+        if self.use(force_none):
+            return (Placement.NONE,)
         if (
             child.parent is not None
             and isinstance(child.parent.node, ast.ExceptHandler)
@@ -373,6 +386,25 @@ class StdGenerator(AstGenerator):
                 return (Placement.NONE,)
         return placements
 
+    def builtin_choices(
+        self, child: NodeRef, context: Context
+    ) -> tuple[str | int, ...] | None:
+        position = child.parent_signature()
+        if position == ("Constant", "kind"):
+            return ("u",)
+        if position in (
+            ("FormattedValue", "conversion"),
+            ("Interpolation", "conversion"),
+        ):
+            return (-1, 115, 114, 97)
+        if position == ("AnnAssign", "simple"):
+            assert child.parent is not None
+            assert isinstance(child.parent.node, ast.AnnAssign)
+            return (0, 1) if isinstance(child.parent.node.target, ast.Name) else (0,)
+        if position == ("comprehension", "is_async"):
+            return _blocks.async_choices(context)
+        return None
+
     def generate_BuiltinNodeType(
         self,
         place,
@@ -383,19 +415,6 @@ class StdGenerator(AstGenerator):
         stop: bool,
         context: Context,
     ) -> None:
-        if (
-            info.kind == "string"
-            and parent_node.parent_signature() == ("Constant", "kind")
-        ):
-            place("u")
-            return
-        if (
-            info.kind == "int"
-            and parent_node is not None
-            and parent_node.parent_signature() == ("comprehension", "is_async")
-        ):
-            place(self.rand.choice(_blocks.async_choices(context)))
-            return
         if (
             info.kind == "identifier"
             and parent_node is not None
@@ -446,6 +465,14 @@ class StdGenerator(AstGenerator):
             raise Invalid("Compiler block limit exceeded")
 
         if child_name in ("Store", "Del", "Load"):
+            if context.in_delete_target:
+                expected = "Del"
+            elif context.in_store_target:
+                expected = "Store"
+            else:
+                expected = "Load"
+            if child_name != expected:
+                raise Invalid("Expression context does not match its position")
             return 1
 
         child_method = self._child_dispatch.get(child_name)
@@ -1475,7 +1502,7 @@ class StdGenerator(AstGenerator):
         if node_type == "Delete" and attr == "targets":
             ctx.in_delete_target = True
         elif ctx.in_delete_target and not (
-            node_type in ("Tuple", "List") and attr == "elts"
+            attr == "ctx" or (node_type in ("Tuple", "List") and attr == "elts")
         ):
             ctx.in_delete_target = False
 
@@ -1600,7 +1627,9 @@ class StdGenerator(AstGenerator):
             ("TypeAlias", "name"),
         ):
             ctx.in_store_target = True
-        elif not (ctx.in_store_target and node_type in ("Tuple", "List", "Starred")):
+        elif attr != "ctx" and not (
+            ctx.in_store_target and node_type in ("Tuple", "List", "Starred")
+        ):
             ctx.in_store_target = False
 
         if not _blocks.before(context, ctx, node, attr, index):
@@ -1737,12 +1766,6 @@ class StdGenerator(AstGenerator):
                         replacement += 1
                     node = ast.Constant(value=replacement)
 
-        # type_comment fields are not preserved by ast.unparse (they are silently
-        # dropped).  Any non-None value therefore makes the AST not round-trip
-        # through unparse → parse, so we always force them to None.
-        if hasattr(node, "type_comment"):
-            setattr(node, "type_comment", None)
-
         if hasattr(ast, "ExtSlice") and isinstance(node, ast.ExtSlice) and self.use():
             # ExtSlice only round-trips when it has ≥2 dims AND at least one is a
             # Slice.  ast.parse(ast.unparse(…)) otherwise returns a different node
@@ -1833,28 +1856,7 @@ class StdGenerator(AstGenerator):
                 ):
                     node.is_lazy = 0
 
-        if isinstance(node, ast.ExceptHandler):
-            if self.use(node.type is None):
-                node.name = None
-
-        if (
-            isinstance(node, ast.AnnAssign)
-            and not isinstance(node.target, ast.Name)
-            and self.use()
-        ):
-            node.simple = 0
-
-        if isinstance(node, ast.AnnAssign) and self.use():
-            # ast.parse always sets simple to 0 or 1; normalize arbitrary ints
-            # so the tree is stable after an unparse→parse round-trip.
-            node.simple = int(bool(node.simple))
-
         if isinstance(node, ast.Constant):
-            # Only strings can retain the legacy Unicode literal prefix.
-            # Normalization must not depend on process-randomized hashes.
-            if node.kind != "u" or not isinstance(node.value, str):
-                node.kind = None
-
             if (
                 not py312plus
                 and context.fstring_value_depth > 0
@@ -1929,18 +1931,6 @@ class StdGenerator(AstGenerator):
                 # not round-trip.  Replace it with a single space.
                 node.value = " "
 
-            if (
-                (
-                    p_info == ("JoinedStr", "values")
-                    or p_info == ("TemplateStr", "values")
-                )
-                and node.kind is not None
-                and self.use()
-            ):
-                # ast.parse always produces kind=None for Constant parts inside
-                # a JoinedStr/TemplateStr; the kind is lost on unparse→parse.
-                node.kind = None
-
         if isinstance(node, JoinedStrOrTemplateStr) and self.use():
             # CPython's parser merges adjacent Constant string parts when
             # round-tripping through unparse→parse (e.g. [Const("'"), Const("'")]
@@ -1966,24 +1956,6 @@ class StdGenerator(AstGenerator):
                 mv = merged.value
                 if not py312plus and "\\" in mv and context.fstring_value_depth > 0:
                     merged.value = mv = mv.replace("\\", "")
-
-        if isinstance(node, InterpolationOrFormattedValue):
-            valid_conversion = (-1, 115, 114, 97)
-            if self.use(not py310plus and node.conversion is None):
-                node.conversion = 5
-            if self.use(node.conversion not in valid_conversion):
-                # node.conversion may be None (on 3.10+ None is allowed by the
-                # grammar but was not handled above) — treat None as 0 for the
-                # modulo index.
-                node.conversion = valid_conversion[(node.conversion or 0) % 4]
-
-        if hasattr(node, "ctx"):
-            if self.use(context.in_delete_target):
-                node.ctx = ast.Del()
-            elif self.use(context.in_store_target):
-                node.ctx = ast.Store()
-            else:
-                node.ctx = ast.Load()
 
         if (
             isinstance(node, (ast.Name, ast.Attribute))
@@ -2110,32 +2082,10 @@ class StdGenerator(AstGenerator):
                 node.kwd_attrs = unique_by(node.kwd_attrs, lambda e: e)
                 del node.kwd_patterns[len(node.kwd_attrs) :]
 
-        if isinstance(node, ast.comprehension):
-            # is_async is logically boolean (0 = sync, 1 = async).  Any truthy
-            # value other than 1 (e.g. 2) compiles identically but does not
-            # round-trip through ast.unparse→ast.parse (always produces 1).
-            node.is_async = int(bool(node.is_async))
-
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp)):
             if self.use(not context.in_async_context):
                 for comp in node.generators:
                     comp.is_async = 0
-
-        if isinstance(node, ast.Raise):
-            if self.use(not node.exc):
-                node.cause = None
-
-        if isinstance(node, ast.Lambda) and self.use():
-            # no annotation for lambda arguments
-            for args in all_args(node.args):
-                for arg in args:
-                    arg.annotation = None
-
-            if node.args.vararg is not None and self.use():
-                node.args.vararg.annotation = None
-
-            if node.args.kwarg is not None and self.use():
-                node.args.kwarg.annotation = None
 
         if (
             isinstance(node, InterpolationOrFormattedValue)
