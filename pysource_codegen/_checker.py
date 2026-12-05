@@ -100,4 +100,11 @@ class AstChecker(StdGenerator):
         self, place, parent_node, info, ast_type_name, depth, stop, context
     ):
         target_node = parent_node.relocate(self.target)
+        # Optional None values are handled by _should_place_none before replay.
+        # A constant may itself be None; the other builtin kinds require values.
+        if (
+            info.kind in ("identifier", "string")
+            and not isinstance(target_node.node, str)
+        ) or (info.kind == "int" and not isinstance(target_node.node, int)):
+            raise _InvalidTree()
         place(target_node.node)
