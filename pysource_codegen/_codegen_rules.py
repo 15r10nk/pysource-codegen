@@ -9,6 +9,10 @@ from typing import Callable
 from typing import ClassVar
 
 from . import _blocks
+from ._scopes import CompilerOrderTransformer
+from ._scopes import defaults
+from ._scopes import fix_comprehensions
+from ._scopes import visit_walrus_bindings
 from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
 from ._limits import template_not_equal_parser_bug
@@ -2061,167 +2065,6 @@ class StdGenerator(AstGenerator):
             if self.use(not node.handlers and not node.finalbody):
                 node.finalbody = [ast.Pass()]
 
-        if (
-            isinstance(
-                node, (ast.GeneratorExp, ast.ListComp, ast.DictComp, ast.SetComp)
-            )
-            and self.use()
-        ):
-            # SyntaxError: assignment expression cannot rebind comprehension iteration variable 'name_3'
-            # Guard against None targets: these can occur when an
-            # invalid_option path generates a comprehension in a context where
-            # all store-target options are simultaneously forbidden (e.g. inside
-            # MatchValue + UnaryOp), leaving the field unset (None).
-            def target_scope_names(target: ast.AST | None) -> list[ast.Name]:
-                result = []
-                pending = [target]
-                while pending:
-                    current = pending.pop()
-                    if isinstance(current, ast.Name):
-                        result.append(current)
-                    elif isinstance(current, ast.Lambda):
-                        pending.extend(
-                            default
-                            for default in [
-                                *current.args.defaults,
-                                *current.args.kw_defaults,
-                            ]
-                            if default is not None
-                        )
-                    elif isinstance(
-                        current,
-                        (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp),
-                    ):
-                        if current.generators:
-                            pending.append(current.generators[0].iter)
-                    elif current is not None:
-                        pending.extend(ast.iter_child_nodes(current))
-                return result
-
-            binding_names = {
-                n.id
-                for c in node.generators
-                for n in target_scope_names(c.target)
-                if isinstance(n.ctx, ast.Store)
-            }
-            names = set(binding_names)
-            use = self.use
-            filter_only = False
-
-            class Transformer(ast.NodeTransformer):
-                def visit_ListComp(self, node):
-                    if not filter_only:
-                        return self.generic_visit(node)
-                    # A nested comprehension does not mark its parent scope's
-                    # names global/nonlocal. Its first iterable runs outside it.
-                    if node.generators:
-                        node.generators[0].iter = self.visit(node.generators[0].iter)
-                    return node
-
-                visit_SetComp = visit_ListComp
-                visit_DictComp = visit_ListComp
-                visit_GeneratorExp = visit_ListComp
-
-                def visit_Lambda(self, node: ast.Lambda) -> ast.Lambda:
-                    # Defaults belong to this scope; the body binds its own
-                    # walrus targets independently of the comprehension.
-                    node.args.defaults = [
-                        self.visit(value) for value in node.args.defaults
-                    ]
-                    node.args.kw_defaults = [
-                        self.visit(value) if value is not None else None
-                        for value in node.args.kw_defaults
-                    ]
-                    return node
-
-                def visit_NamedExpr(
-                    self, node: ast.NamedExpr
-                ) -> ast.AST | list[ast.AST] | None:
-                    if use(node.target.id in names):
-                        return self.visit(node.value)
-                    return self.generic_visit(node)
-
-            transformed = Transformer().visit(node)
-            assert isinstance(
-                transformed, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-            )
-            node = transformed
-
-            read_names: set[str] = set()
-
-            class ReadBindingFixer(Transformer):
-                depth = 0
-                in_target = False
-
-                def visit_Name(self, node: ast.Name) -> ast.Name:
-                    if self.depth == 0 and self.in_target:
-                        read_names.add(node.id)
-                        if not py312plus:
-                            names.add(node.id)
-                    return node
-
-                def visit_ListComp(self, inner):
-                    if not inner.generators:
-                        return inner
-                    first = inner.generators[0]
-                    # Only the first iterable belongs to the enclosing scope.
-                    if first.iter is not None:
-                        first.iter = self.visit(first.iter)
-                    self.depth += 1
-                    try:
-                        if first.target is not None:
-                            first.target = self.visit(first.target)
-                        first.ifs = [self.visit(condition) for condition in first.ifs]
-                        for generator in inner.generators[1:]:
-                            self.visit(generator)
-                        for field in ("value", "elt", "key"):
-                            value = getattr(inner, field, None)
-                            if value is not None:
-                                setattr(inner, field, self.visit(value))
-                    finally:
-                        self.depth -= 1
-                    return inner
-
-                visit_SetComp = visit_ListComp
-                visit_DictComp = visit_ListComp
-                visit_GeneratorExp = visit_ListComp
-
-                def visit_NamedExpr(self, node: ast.NamedExpr):
-                    forbidden = node.target.id in names
-                    if node.value is not None:
-                        node.value = self.visit(node.value)
-                    if use(forbidden):
-                        return node.value
-                    if self.depth == 0 and node.target.id in read_names:
-                        # The first walrus adds DEF_LOCAL to a name already
-                        # marked DEF_COMP_ITER by a target read. CPython
-                        # rejects subsequent walruses, including nested ones.
-                        names.add(node.target.id)
-                    return node
-
-            visitor = ReadBindingFixer()
-            for generator in node.generators:
-                visitor.in_target = True
-                if generator.target is not None:
-                    generator.target = visitor.visit(generator.target)
-                visitor.in_target = False
-                generator.ifs = [visitor.visit(condition) for condition in generator.ifs]
-            # The symbol table visits a dict comprehension's value before key.
-            for field in ("value", "elt", "key"):
-                value = getattr(node, field, None)
-                if value is not None:
-                    setattr(node, field, visitor.visit(value))
-
-            # A later target read conflicts with an earlier walrus in this
-            # scope, but not one inside a nested comprehension or lambda.
-            names = set(binding_names)
-            filter_only = True
-            for generator in reversed(node.generators):
-                generator.ifs = [
-                    Transformer().visit(condition) for condition in generator.ifs
-                ]
-                names.update(n.id for n in target_scope_names(generator.target))
-
         # pattern matching
         if sys.version_info >= (3, 10):
 
@@ -2327,35 +2170,18 @@ class StdGenerator(AstGenerator):
                 walrus is invalid even inside nested comprehensions.
                 """
 
-                class Transformer(ast.NodeTransformer):
+                class Transformer(CompilerOrderTransformer):
                     if stop_at_inner_scopes:
                         # Comprehensions and lambdas create their own implicit
                         # function scope, so walrus/yield/await inside them is
                         # valid in 3.14+ annotation contexts.  Stop recursion.
-                        def visit_ListComp(
-                            self, node: ast.ListComp
-                        ) -> ast.AST | list[ast.AST] | None:
+                        def visit_ListComp(self, node):
                             return node
 
-                        def visit_SetComp(
-                            self, node: ast.SetComp
-                        ) -> ast.AST | list[ast.AST] | None:
-                            return node
-
-                        def visit_DictComp(
-                            self, node: ast.DictComp
-                        ) -> ast.AST | list[ast.AST] | None:
-                            return node
-
-                        def visit_GeneratorExp(
-                            self, node: ast.GeneratorExp
-                        ) -> ast.AST | list[ast.AST] | None:
-                            return node
-
-                        def visit_Lambda(
-                            self, node: ast.Lambda
-                        ) -> ast.AST | list[ast.AST] | None:
-                            return node
+                        visit_SetComp = visit_ListComp
+                        visit_DictComp = visit_ListComp
+                        visit_GeneratorExp = visit_ListComp
+                        visit_Lambda = visit_ListComp
 
                     def visit_NamedExpr(self, node: ast.NamedExpr):
                         if not use():
@@ -2456,6 +2282,7 @@ class StdGenerator(AstGenerator):
         return node
 
     def fix_result(self, node: ast.AST) -> ast.AST:
+        node = fix_comprehensions(node, self.use, allow_target_reads=py312plus)
         if sys.version_info >= (3, 14):
             for n in walk_childs_first(node):
                 if isinstance(n, ast.Interpolation) and self.use():
@@ -2558,7 +2385,7 @@ class StdGenerator(AstGenerator):
             )
         )
 
-        class NonLocalFixer(ast.NodeTransformer):
+        class NonLocalFixer(CompilerOrderTransformer):
             """
             removes invalid Nonlocals from the class/function
             """
@@ -2613,50 +2440,13 @@ class StdGenerator(AstGenerator):
                 # preventing a subsequent global declaration there.
                 if self.is_module_scope:
                     return
-                pending = [node]
-                while pending:
-                    current = pending.pop()
-                    if isinstance(current, ast.NamedExpr):
-                        self.visit(current.target)
-                    if isinstance(current, ast.Lambda):
-                        # Defaults use the enclosing scope; the body does not.
-                        pending.extend(
-                            default
-                            for default in [
-                                *current.args.defaults,
-                                *current.args.kw_defaults,
-                            ]
-                            if default is not None
-                        )
-                    else:
-                        pending.extend(ast.iter_child_nodes(current))
+                visit_walrus_bindings(node, self.visit)
 
-            def visit_GeneratorExp(
-                self, node: ast.GeneratorExp
-            ) -> ast.AST | list[ast.AST] | None:
-                self.visit(node.generators[0].iter)
+            def visit_comprehension_body(self, node):
                 self.search_walrus(node)
                 return node
 
-            def visit_ListComp(
-                self, node: ast.ListComp
-            ) -> ast.AST | list[ast.AST] | None:
-                self.visit(node.generators[0].iter)
-                self.search_walrus(node)
-                return node
-
-            def visit_DictComp(
-                self, node: ast.DictComp
-            ) -> ast.AST | list[ast.AST] | None:
-                self.visit(node.generators[0].iter)
-                self.search_walrus(node)
-                return node
-
-            def visit_SetComp(
-                self, node: ast.SetComp
-            ) -> ast.AST | list[ast.AST] | None:
-                self.visit(node.generators[0].iter)
-                self.search_walrus(node)
+            def visit_lambda_body(self, node: ast.Lambda):
                 return node
 
             def visit_Nonlocal(
@@ -2742,9 +2532,8 @@ class StdGenerator(AstGenerator):
                 if node.name is not None:
                     self.name_assigned(node.name)
 
-                all_nodes = [
-                    *node.args.defaults,
-                    *node.args.kw_defaults,
+                all_nodes: list[ast.expr | None] = [
+                    *defaults(node.args),
                     *node.decorator_list,
                 ]
                 annotations = [
@@ -2814,12 +2603,6 @@ class StdGenerator(AstGenerator):
                 if handler.name:
                     self.name_assigned(handler.name)
                 return self.generic_visit(handler)
-
-            def visit_Lambda(self, node: ast.Lambda) -> ast.AST | list[ast.AST] | None:
-                for default in [*node.args.defaults, *node.args.kw_defaults]:
-                    if default is not None:
-                        self.visit(default)
-                return node
 
             if sys.version_info < (3, 13):
 

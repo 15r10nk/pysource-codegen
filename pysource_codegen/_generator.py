@@ -34,8 +34,8 @@ class Context:
     """Mutable scope-tracking context threaded through the generator.
 
     Copied once per context_before call; the copy is then mutated in place.
-    Scalar flags are private to the child. Block budgets and capture plans are
-    deliberately shared; copying those would lose constraints between siblings.
+    Scalar flags are private to the child. Mutable block budgets stay shared
+    to retain constraints between siblings; immutable capture plans can be shared.
     """
 
     blocks: BlockBudget = field(default_factory=BlockBudget)
@@ -533,7 +533,10 @@ class AstGenerator:
     ) -> None:
         if stop and not self.inspect_all_alternatives:
             for final in self.terminal_preferences:
-                if final in info.options and self.probability(parent_node, final, context):
+                if (
+                    final in info.options
+                    and self.probability(parent_node, final, context) > 0
+                ):
                     self.generate_impl(place, parent_node, final, depth, context)
                     return
 

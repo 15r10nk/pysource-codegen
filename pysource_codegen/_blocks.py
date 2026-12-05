@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from ._limits import BlockCost
 from ._limits import compiler_profile as profile
+from ._scopes import annotation_scope
 
 if TYPE_CHECKING:
     from ._generator import Context, NodeRef
@@ -223,28 +224,6 @@ def prepare(node: NodeRef, context: Context, attr_length, stop: bool) -> bool:
     return True
 
 
-def _annotation_scope(node: NodeRef, attr: str) -> bool:
-    name = type(node.node).__name__
-    if name == "TypeAlias":
-        return attr == "value"
-    if name in ("TypeVar", "TypeVarTuple", "ParamSpec"):
-        return attr in ("bound", "default_value")
-    if profile.lazy_annotations and (name, attr) in (
-        ("FunctionDef", "returns"),
-        ("AsyncFunctionDef", "returns"),
-        ("arg", "annotation"),
-        ("AnnAssign", "annotation"),
-    ):
-        return True
-    if name in ("FunctionDef", "AsyncFunctionDef", "ClassDef") and getattr(
-        node.node, "type_params", False
-    ):
-        return attr in ("returns", "bases", "keywords") or (
-            attr == "args" and not profile.generic_defaults_in_outer_scope
-        )
-    return False
-
-
 def _child_scope(context: Context, child: Context, node: NodeRef, attr: str) -> None:
     """Select a child's compiler scope before charging its statement frames."""
     name = type(node.node).__name__
@@ -252,7 +231,7 @@ def _child_scope(context: Context, child: Context, node: NodeRef, attr: str) -> 
         assert context.block_body is not None
         child.blocks = context.block_body
         child.block_comprehension = None
-    elif _annotation_scope(node, attr):
+    elif annotation_scope(node, attr, profile):
         child.blocks = BlockBudget()
         child.block_comprehension = None
     elif name == "comprehension" and attr == "iter":

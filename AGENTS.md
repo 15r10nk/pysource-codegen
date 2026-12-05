@@ -24,6 +24,7 @@ pysource_codegen/         # Main package
   _generator.py           # Core recursive AST generator (AstGenerator base class + NodeRef)
   _codegen_rules.py       # StdGenerator: all validity rules / probability_try / fix
   _checker.py             # AstChecker: deterministic replaying checker (used by is_valid_ast)
+  _scopes.py              # Shared compiler-order traversal, annotation boundaries and walrus state
   _limits.py              # Runtime detection of f-string nesting limits
   _utils.py               # Helpers: ast_dump, unparse, equal_ast, walk_*, arguments …
   static_type_info.py     # Hand-written AST schema (NodeType / UnionNodeType / BuiltinNodeType)
@@ -102,7 +103,19 @@ Abstract base class for generation.  Subclasses override hooks:
 Generation dispatches to:
 - `generate_NodeType` — instantiate the node, then recursively generate each field.
 - `generate_UnionNodeType` — pick one option by weighted random (`rand.choices`) or deterministically when only one option has non-zero probability.
+  At the growth limit, preferred terminal types are checked first. Probe generators
+  set `inspect_all_alternatives = True` to retain the complete alternative search.
 - `generate_BuiltinNodeType` — produce a leaf value (identifier, int, string, or constant).
+
+`Context.copy()` is a native shallow dictionary copy: scalar flags are local to
+the child, while mutable block budgets remain shared between siblings.
+
+`CompilerOrderTransformer` centralizes expression-scope traversal. Lambda defaults
+and the first comprehension iterable are visited outside their body scope;
+targets, filters and results follow compiler order (dict value before key).
+Comprehension walrus repairs run once in `fix_result`, with one state per active
+scope, instead of rescanning every nested subtree from each enclosing node.
+Scope-name collection, nonlocal analysis and annotation cleanup reuse this walk.
 
 ### `StdGenerator`  (`_codegen_rules.py`)
 

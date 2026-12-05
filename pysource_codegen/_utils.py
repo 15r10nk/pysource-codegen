@@ -4,6 +4,8 @@ import ast
 import sys
 import typing
 
+from ._scopes import defaults
+
 __all__ = [
     "ast_dump",
     "ast_literal",
@@ -154,9 +156,8 @@ def walk_function_nodes(node: ast.AST | list[Any]) -> Iterator[ast.AST | list[An
         for argument in arguments(node):
             if argument.annotation:
                 yield from walk_function_nodes(argument.annotation)
-        for default in [*node.args.kw_defaults, *node.args.defaults]:
-            if default is not None:
-                yield from walk_function_nodes(default)
+        for default in defaults(node.args):
+            yield from walk_function_nodes(default)
 
         if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
             for decorator in node.decorator_list:
