@@ -97,6 +97,7 @@ Abstract base class for generation.  Subclasses override hooks:
 | `allowed_placements(child, quantity, context)` | Shared allowed decisions for fields (`Placement.CHILD` or `Placement.NONE`) |
 | `builtin_choices(child, context)` | Shared finite allowed leaf values, or `None` for an unrestricted builtin |
 | `prepare_node(node, context, attr_length, stop)` | Plan capture-bearing child slots using the chosen list lengths |
+| `context_after(context, child_context, node, attr, index, value)` | Check completed fields and advance shared state without repairing the field |
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
 | `_should_place_none(child_node_ref, quantity, parent_node, parents)` | Whether to place `None` for an optional field (overridden in `AstChecker`) |
 | `attr_length_provider(parent_node)` | Returns a closure `(attr_name, stop) → int` for list lengths |
@@ -117,6 +118,12 @@ targets, filters and results follow compiler order (dict value before key).
 Comprehension walrus repairs run once in `fix_result`, with one state per active
 scope, instead of rescanning every nested subtree from each enclosing node.
 Scope-name collection, nonlocal analysis and annotation cleanup reuse this walk.
+
+Import aliases choose `asname` before `name`, so the reserved-name check knows
+which name the import binds. Relative import levels use a shared predicate,
+not a finite choice restriction: valid levels above the random sampling range
+remain accepted by the checker. Lazy-import flags are chosen after the other
+import fields and restricted through `builtin_choices`.
 
 ### `StdGenerator`  (`_codegen_rules.py`)
 

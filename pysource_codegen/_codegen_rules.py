@@ -50,6 +50,30 @@ def _is_future_import(node: ast.AST) -> bool:
     )
 
 
+def _import_level_allowed(node: ast.ImportFrom, value: GeneratedValue) -> bool:
+    # A missing module requires at least one leading dot. Levels have no
+    # upper bound; the random generator only samples a small subset.
+    return isinstance(value, int) and value >= (1 if node.module is None else 0)
+
+
+_reserved_bindings = {
+    ("FunctionDef", "name"),
+    ("AsyncFunctionDef", "name"),
+    ("ClassDef", "name"),
+    ("arg", "arg"),
+    ("alias", "asname"),
+    ("ExceptHandler", "name"),
+    ("keyword", "arg"),
+    ("MatchAs", "name"),
+    ("MatchStar", "name"),
+    ("MatchMapping", "rest"),
+    ("MatchClass", "kwd_attrs"),
+    ("TypeVar", "name"),
+    ("TypeVarTuple", "name"),
+    ("ParamSpec", "name"),
+}
+
+
 # The expression grammar inside value patterns and mapping keys is deliberately
 # small. Constant values are checked separately by the shared predicate below.
 _pattern_children = {
@@ -329,11 +353,14 @@ class StdGenerator(AstGenerator):
         assert child.parent is not None
         parent = child.parent.node
         position = child.parent_signature()
-        # Older ASDL docstrings mark conversion optional, but the canonical
-        # representation always uses an integer (-1 means no conversion).
+        # ASDL docstrings mark some integer fields optional, but their
+        # canonical representation always contains an integer.
         if position in (
             ("FormattedValue", "conversion"),
             ("Interpolation", "conversion"),
+            ("ImportFrom", "level"),
+            ("Import", "is_lazy"),
+            ("ImportFrom", "is_lazy"),
         ) and self.use():
             return (Placement.CHILD,)
         # These fields have no source representation at the given position.
@@ -403,6 +430,17 @@ class StdGenerator(AstGenerator):
             return (0, 1) if isinstance(child.parent.node.target, ast.Name) else (0,)
         if position == ("comprehension", "is_async"):
             return _blocks.async_choices(context)
+        if py315plus and position in (("Import", "is_lazy"), ("ImportFrom", "is_lazy")):
+            assert child.parent is not None
+            node = child.parent.node
+            if not context.in_lazy_import:
+                return (0,)
+            if isinstance(node, ast.ImportFrom) and (
+                _is_future_import(node)
+                or any(alias.name == "*" for alias in node.names)
+            ):
+                return (0,)
+            return (0, 1)
         return None
 
     def generate_BuiltinNodeType(
@@ -415,6 +453,18 @@ class StdGenerator(AstGenerator):
         stop: bool,
         context: Context,
     ) -> None:
+        if parent_node.parent_signature() == ("ImportFrom", "level"):
+            assert parent_node.parent is not None
+            node = parent_node.parent.node
+            assert isinstance(node, ast.ImportFrom)
+            levels = tuple(range(6))
+            allowed = tuple(
+                value for value in levels if _import_level_allowed(node, value)
+            )
+            if self.use(len(allowed) != len(levels)):
+                levels = allowed
+            place(self.rand.choice(levels))
+            return
         if (
             info.kind == "identifier"
             and parent_node is not None
@@ -1645,6 +1695,27 @@ class StdGenerator(AstGenerator):
         index: int | None,
         value,
     ) -> None:
+        if isinstance(node.node, ast.ImportFrom) and attr == "level":
+            if not _import_level_allowed(node.node, value):
+                raise Invalid("Invalid relative import level")
+        if value == "__debug__":
+            forbidden = (type(node.node).__name__, attr) in _reserved_bindings
+            if isinstance(node.node, (ast.Name, ast.Attribute)) and attr in (
+                "id", "attr"
+            ):
+                forbidden = context.in_store_target or (
+                    context.in_delete_target
+                    and (py314plus or (py310plus and isinstance(node.node, ast.Name)))
+                )
+            if self.use(forbidden):
+                raise Invalid("Cannot bind __debug__ at this position")
+        if (
+            isinstance(node.node, ast.alias)
+            and attr == "name"
+            and node.node.asname is None
+            and self.use(value.split(".")[0] == "__debug__")
+        ):
+            raise Invalid("Import binds __debug__ without an alias")
         if (
             py310plus
             and isinstance(node.node, ast.Module)
@@ -1687,28 +1758,6 @@ class StdGenerator(AstGenerator):
     def fix(
         self, node: GeneratedValue, node_ref: NodeRef, context: Context
     ) -> GeneratedValue:
-        if (
-            node == "__debug__"
-            and node_ref.parent_signature()
-            in (
-                ("FunctionDef", "name"),
-                ("AsyncFunctionDef", "name"),
-                ("ClassDef", "name"),
-                ("arg", "arg"),
-                ("alias", "asname"),
-                ("ExceptHandler", "name"),
-                ("keyword", "arg"),
-                ("MatchAs", "name"),
-                ("MatchStar", "name"),
-                ("MatchMapping", "rest"),
-                ("MatchClass", "kwd_attrs"),
-                ("TypeVar", "name"),
-                ("TypeVarTuple", "name"),
-                ("ParamSpec", "name"),
-            )
-            and self.use()
-        ):
-            return "name_0"
         if (
             sys.version_info >= (3, 10)
             and isinstance(node, str)
@@ -1798,16 +1847,6 @@ class StdGenerator(AstGenerator):
             # ≥2 dims with at least one Slice (or nested ExtSlice): keep as-is.
 
         if isinstance(node, ast.ImportFrom):
-            if self.use(node.level is None):
-                # ast.parse always sets level to an int (never None); normalize
-                # so the tree is stable after an unparse→parse round-trip.
-                node.level = 0
-
-            if self.use(
-                node.module is None and (node.level is None or node.level == 0)
-            ):
-                node.level = 1
-
             if _is_future_import(node):
                 header = p_info == ("Module", "body")
                 if header:
@@ -1838,23 +1877,6 @@ class StdGenerator(AstGenerator):
                     # Keep an ordinary import when it cannot be a compiler
                     # directive. Replay applies the same repair in the checker.
                     node.module = "_future"
-
-        if sys.version_info >= (3, 15):
-            if isinstance(node, (ast.ImportFrom, ast.Import)):
-                if self.use():
-                    node.is_lazy = int(bool(node.is_lazy))
-
-                if self.use(node.is_lazy and not context.in_lazy_import):
-                    node.is_lazy = 0
-
-                if isinstance(node, ast.ImportFrom) and self.use(
-                    node.is_lazy
-                    and (
-                        (not node.level and node.module == "__future__")
-                        or any(alias.name == "*" for alias in node.names)
-                    )
-                ):
-                    node.is_lazy = 0
 
         if isinstance(node, ast.Constant):
             if (
@@ -1956,26 +1978,6 @@ class StdGenerator(AstGenerator):
                 mv = merged.value
                 if not py312plus and "\\" in mv and context.fstring_value_depth > 0:
                     merged.value = mv = mv.replace("\\", "")
-
-        if (
-            isinstance(node, (ast.Name, ast.Attribute))
-            and (
-                isinstance(node.ctx, ast.Store)
-                or (
-                    isinstance(node.ctx, ast.Del)
-                    and (py314plus or (py310plus and isinstance(node, ast.Name)))
-                )
-            )
-        ):
-            field = "id" if isinstance(node, ast.Name) else "attr"
-            if self.use(getattr(node, field) == "__debug__"):
-                setattr(node, field, "name_0")
-
-        if isinstance(node, ast.alias) and node.asname is None:
-            # With an alias, importing __debug__ is allowed. Without one,
-            # the import binds its name (the first component for import a.b).
-            if self.use(node.name.split(".")[0] == "__debug__"):
-                node.name = "name_0" + node.name[len("__debug__") :]
 
         if (
             isinstance(node, (ast.List, ast.Tuple))
@@ -2759,6 +2761,9 @@ class StdGenerator(AstGenerator):
         return True
 
     def attr_order(self, ast_type_name: str, field_names: list[str]) -> list[str]:
+        if ast_type_name == "alias":
+            # The imported name binds only when no explicit alias is present.
+            return ["asname"] + [name for name in field_names if name != "asname"]
         if ast_type_name in ("Try", "TryStar"):
             return ["finalbody", "handlers", "body", "orelse"]
         if ast_type_name in comprehensions:
