@@ -133,10 +133,6 @@ else:
     JoinedStrOrTemplateStr = (ast.JoinedStr,)
 
 
-def all_args(args: ast.arguments) -> tuple[list[ast.arg], ...]:
-    return (args.posonlyargs, args.args, args.kwonlyargs)
-
-
 if sys.version_info >= (3, 10):
 
     def match_wildcard(node: ast.AST) -> bool:
@@ -277,6 +273,8 @@ class StdGenerator(AstGenerator):
             raise Invalid("Compiler block limit exceeded")
         if isinstance(node.node, (ast.Call, ast.ClassDef)):
             context.keyword_names = set()
+        elif isinstance(node.node, ast.arguments):
+            context.argument_names = set()
         if sys.version_info < (3, 10):
             return
         value = node.node
@@ -455,17 +453,23 @@ class StdGenerator(AstGenerator):
         stop: bool,
         context: Context,
     ) -> None:
-        if parent_node.parent_signature() == ("keyword", "arg") and self.use():
+        position = parent_node.parent_signature()
+        if position in (("keyword", "arg"), ("arg", "arg")) and self.use():
+            used_names = (
+                context.keyword_names
+                if position == ("keyword", "arg")
+                else context.argument_names
+            )
             # Keep at least six candidates even when more names are in use.
             # This sampling pool does not restrict which names the checker accepts.
-            keyword_candidates = [
+            identifier_candidates = [
                 f"name_{i}"
-                for i in range(len(context.keyword_names) + 6)
-                if f"name_{i}" not in context.keyword_names
+                for i in range(len(used_names) + 6)
+                if f"name_{i}" not in used_names
             ]
-            place(self.rand.choice(keyword_candidates))
+            place(self.rand.choice(identifier_candidates))
             return
-        if parent_node.parent_signature() == ("ImportFrom", "level"):
+        if position == ("ImportFrom", "level"):
             assert parent_node.parent is not None
             node = parent_node.parent.node
             assert isinstance(node, ast.ImportFrom)
@@ -1707,10 +1711,19 @@ class StdGenerator(AstGenerator):
         index: int | None,
         value,
     ) -> None:
-        if isinstance(node.node, ast.keyword) and attr == "arg" and value is not None:
-            if value in context.keyword_names:
-                raise Invalid("Duplicate keyword argument")
-            context.keyword_names.add(value)
+        if (
+            isinstance(node.node, (ast.keyword, ast.arg))
+            and attr == "arg"
+            and value is not None
+        ):
+            used_names = (
+                context.keyword_names
+                if isinstance(node.node, ast.keyword)
+                else context.argument_names
+            )
+            if value in used_names:
+                raise Invalid("Duplicate argument name")
+            used_names.add(value)
         if isinstance(node.node, ast.ImportFrom) and attr == "level":
             if not _import_level_allowed(node.node, value):
                 raise Invalid("Invalid relative import level")
@@ -2001,32 +2014,6 @@ class StdGenerator(AstGenerator):
             and self.use()
         ):
             only_firstone(node.elts, lambda e: isinstance(e, ast.Starred))
-
-        if (
-            isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef, ast.Lambda))
-            and self.use()
-        ):
-            # unique argument names
-            seen = set()
-            for args in all_args(node.args):
-                for i, arg in reversed(list(enumerate(args))):
-                    if arg.arg in seen:
-                        del args[i]
-                        if node.args.defaults:
-                            del node.args.defaults[0]
-                    seen.add(arg.arg)
-
-            for arg_name in ("kwarg", "vararg"):
-                arg = getattr(node.args, arg_name)
-                if arg:
-                    if arg.arg in seen:
-                        setattr(node.args, arg_name, None)
-                    seen.add(arg.arg)
-            arguments = node.args
-            # kwonlyargs and kw_defaults has to have the same size
-            min_kw_size = min(len(arguments.kwonlyargs), len(arguments.kw_defaults))
-            arguments.kwonlyargs = arguments.kwonlyargs[:min_kw_size]
-            arguments.kw_defaults = arguments.kw_defaults[:min_kw_size]
 
         if isinstance(node, ast.AsyncFunctionDef) and self.use():
             if any(

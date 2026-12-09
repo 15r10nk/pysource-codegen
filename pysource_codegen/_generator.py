@@ -34,7 +34,7 @@ class Context:
     """Mutable scope-tracking context threaded through the generator.
 
     Copied once per context_before call; the copy is then mutated in place.
-    Scalar flags are private to the child. Block budgets and keyword-name sets
+    Scalar flags are private to the child. Block budgets and argument-name sets
     stay shared to retain constraints between siblings; capture plans are immutable.
     """
 
@@ -44,6 +44,8 @@ class Context:
 
     # Shared by keywords of one call/class; nested calls/classes get a fresh set.
     keyword_names: set[str] = field(default_factory=set)
+    # Shared by all parameter kinds of one arguments node, including *args/**kwargs.
+    argument_names: set[str] = field(default_factory=set)
 
     # True in positions where an Await expression can be used.
     can_await: bool = False

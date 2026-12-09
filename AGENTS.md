@@ -114,6 +114,10 @@ the child, while mutable block budgets and keyword-name sets remain shared
 between siblings. Each call/class gets a fresh keyword-name set in `prepare_node`;
 `context_after` registers explicit keyword names and rejects duplicates. Unpacking
 keywords (`arg=None`) are excluded from this set.
+Each `arguments` node similarly gets a separate parameter-name set shared by
+positional-only, ordinary, keyword-only, variadic and keyword variadic parameters.
+Nested functions/lambdas, including those in defaults or annotations, use their
+own sets. Argument lists and defaults are never shortened to repair duplicates.
 
 `CompilerOrderTransformer` centralizes expression-scope traversal. Lambda defaults
 and the first comprehension iterable are visited outside their body scope;
@@ -134,7 +138,7 @@ The production subclass.  Contains all the rules that make the generated code co
 - `probability_try` — encodes ~500 lines of AST grammar constraints (scope, f-strings, delete targets, comprehension restrictions, match statements, …).
 - `allowed_placements`, `builtin_choices`, `probability_try` — select and check
   local field constraints, including expression contexts and conversion flags.
-- `fix` — remaining structural repairs, including starred unpacking and unique argument names.
+- `fix` — remaining structural repairs, including starred unpacking and pattern normalization.
 - `fix_result` — repairs the whole tree after generation (nonlocal hoisting, walrus scope, …).
 - `same_length` — enforces same-length pairs for `Compare`, `Dict`, `MatchClass`, `MatchMapping`, `arguments`.
 
