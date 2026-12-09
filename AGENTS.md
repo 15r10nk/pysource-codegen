@@ -118,6 +118,11 @@ Each `arguments` node similarly gets a separate parameter-name set shared by
 positional-only, ordinary, keyword-only, variadic and keyword variadic parameters.
 Nested functions/lambdas, including those in defaults or annotations, use their
 own sets. Argument lists and defaults are never shortened to repair duplicates.
+Generic functions, classes and type aliases similarly own a `TypeParameterState`
+shared across their type parameters. It tracks names and whether a default has
+occurred. Subsequent type parameters must then generate a default too; the checker
+validates the same `allowed_placements` rule. Nested generic declarations reset
+this state rather than inheriting their parent's names or default ordering.
 
 `CompilerOrderTransformer` centralizes expression-scope traversal. Lambda defaults
 and the first comprehension iterable are visited outside their body scope;

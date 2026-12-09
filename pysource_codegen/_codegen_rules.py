@@ -30,6 +30,7 @@ from pysource_codegen._generator import GeneratedValue
 from pysource_codegen._generator import Invalid
 from pysource_codegen._generator import NodeRef
 from pysource_codegen._generator import Placement
+from pysource_codegen._generator import TypeParameterState
 
 py310plus = (3, 10) <= sys.version_info
 py311plus = (3, 11) <= sys.version_info
@@ -39,6 +40,17 @@ py314plus = (3, 14) <= sys.version_info
 py315plus = (3, 15) <= sys.version_info
 
 comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
+_type_parameter_nodes = ("TypeVar", "TypeVarTuple", "ParamSpec")
+
+
+def _identifier_names(position: tuple[str, str], context: Context) -> set[str] | None:
+    if position == ("keyword", "arg"):
+        return context.keyword_names
+    if position == ("arg", "arg"):
+        return context.argument_names
+    if position[0] in _type_parameter_nodes and position[1] == "name":
+        return context.type_parameters.names
+    return None
 
 
 def _is_future_import(node: ast.AST) -> bool:
@@ -275,6 +287,13 @@ class StdGenerator(AstGenerator):
             context.keyword_names = set()
         elif isinstance(node.node, ast.arguments):
             context.argument_names = set()
+        if py312plus and type(node.node).__name__ in (
+            "FunctionDef",
+            "AsyncFunctionDef",
+            "ClassDef",
+            "TypeAlias",
+        ):
+            context.type_parameters = TypeParameterState()
         if sys.version_info < (3, 10):
             return
         value = node.node
@@ -353,6 +372,12 @@ class StdGenerator(AstGenerator):
         assert child.parent is not None
         parent = child.parent.node
         position = child.parent_signature()
+        if (
+            position[0] in _type_parameter_nodes
+            and position[1] == "default_value"
+            and self.use(context.type_parameters.default_seen)
+        ):
+            return (Placement.CHILD,)
         # ASDL docstrings mark some integer fields optional, but their
         # canonical representation always contains an integer.
         if position in (
@@ -454,12 +479,8 @@ class StdGenerator(AstGenerator):
         context: Context,
     ) -> None:
         position = parent_node.parent_signature()
-        if position in (("keyword", "arg"), ("arg", "arg")) and self.use():
-            used_names = (
-                context.keyword_names
-                if position == ("keyword", "arg")
-                else context.argument_names
-            )
+        used_names = _identifier_names(position, context)
+        if used_names is not None and self.use():
             # Keep at least six candidates even when more names are in use.
             # This sampling pool does not restrict which names the checker accepts.
             identifier_candidates = [
@@ -1711,19 +1732,14 @@ class StdGenerator(AstGenerator):
         index: int | None,
         value,
     ) -> None:
-        if (
-            isinstance(node.node, (ast.keyword, ast.arg))
-            and attr == "arg"
-            and value is not None
-        ):
-            used_names = (
-                context.keyword_names
-                if isinstance(node.node, ast.keyword)
-                else context.argument_names
-            )
-            if value in used_names:
-                raise Invalid("Duplicate argument name")
-            used_names.add(value)
+        if attr in ("arg", "name") and value is not None:
+            used_names = _identifier_names((type(node.node).__name__, attr), context)
+            if used_names is not None:
+                if value in used_names:
+                    raise Invalid("Duplicate parameter or keyword name")
+                used_names.add(value)
+        if py313plus and attr == "type_params" and value.default_value is not None:
+            context.type_parameters.default_seen = True
         if isinstance(node.node, ast.ImportFrom) and attr == "level":
             if not _import_level_allowed(node.node, value):
                 raise Invalid("Invalid relative import level")
@@ -2096,10 +2112,6 @@ class StdGenerator(AstGenerator):
         if sys.version_info >= (3, 12):
 
             use = self.use
-            # type scopes
-            if hasattr(node, "type_params") and self.use():
-                node.type_params = unique_by(node.type_params, lambda p: p.name)
-
             def cleanup_annotation(
                 annotation: ast.expr,
                 stop_at_inner_scopes: bool = False,
@@ -2212,18 +2224,6 @@ class StdGenerator(AstGenerator):
                     )
                 # else (3.12/3.13): walrus/yield/await are valid everywhere in
                 # AnnAssign.annotation — no cleanup needed.
-
-        if sys.version_info >= (3, 13):
-            if hasattr(node, "type_params"):
-                # non-default type parameter 'name_1' follows default type parameter
-                # All default params must come at the end: clear defaults from any
-                # param that appears (in forward order) before a non-default param.
-                no_default_seen = False
-                for child in reversed(node.type_params):
-                    if child.default_value is None:
-                        no_default_seen = True
-                    elif self.use(no_default_seen):
-                        child.default_value = None
 
         return node
 

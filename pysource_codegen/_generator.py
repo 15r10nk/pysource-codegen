@@ -30,11 +30,19 @@ class Placement(Enum):
 
 
 @dataclass
+class TypeParameterState:
+    """Shared by the parameters of one generic function, class or type alias."""
+
+    names: set[str] = field(default_factory=set)
+    default_seen: bool = False
+
+
+@dataclass
 class Context:
     """Mutable scope-tracking context threaded through the generator.
 
     Copied once per context_before call; the copy is then mutated in place.
-    Scalar flags are private to the child. Block budgets and argument-name sets
+    Scalar flags are private to the child. Block budgets and per-list name state
     stay shared to retain constraints between siblings; capture plans are immutable.
     """
 
@@ -46,6 +54,7 @@ class Context:
     keyword_names: set[str] = field(default_factory=set)
     # Shared by all parameter kinds of one arguments node, including *args/**kwargs.
     argument_names: set[str] = field(default_factory=set)
+    type_parameters: TypeParameterState = field(default_factory=TypeParameterState)
 
     # True in positions where an Await expression can be used.
     can_await: bool = False
