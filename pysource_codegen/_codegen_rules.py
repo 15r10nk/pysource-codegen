@@ -1130,6 +1130,14 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid
         if (
+            context.in_store_target
+            and isinstance(par.node, (ast.List, ast.Tuple))
+            and any(isinstance(element, ast.Starred) for element in par.node.elts)
+        ):
+            # Only prior direct siblings have been placed here. Nested targets
+            # have their own sequence; expression unpacking has no such limit.
+            raise Invalid("Multiple starred targets in one unpacking sequence")
+        if (
             not py311plus
             and p_info == ("Tuple", "elts")
             and gpar is not None
@@ -2023,13 +2031,6 @@ class StdGenerator(AstGenerator):
                 mv = merged.value
                 if not py312plus and "\\" in mv and context.fstring_value_depth > 0:
                     merged.value = mv = mv.replace("\\", "")
-
-        if (
-            isinstance(node, (ast.List, ast.Tuple))
-            and isinstance(node.ctx, ast.Store)
-            and self.use()
-        ):
-            only_firstone(node.elts, lambda e: isinstance(e, ast.Starred))
 
         if isinstance(node, ast.AsyncFunctionDef) and self.use():
             if any(

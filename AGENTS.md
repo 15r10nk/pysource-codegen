@@ -124,6 +124,12 @@ occurred. Subsequent type parameters must then generate a default too; the check
 validates the same `allowed_placements` rule. Nested generic declarations reset
 this state rather than inheriting their parent's names or default ordering.
 
+For unpacking targets, `probability_try_Starred` checks the already placed direct
+elements of the current list/tuple. A second starred target is forbidden without
+deleting any elements. Nested sequences are independent; expression unpacking
+can still contain multiple starred elements. The checker uses the same rule
+while rebuilding the target tree.
+
 `CompilerOrderTransformer` centralizes expression-scope traversal. Lambda defaults
 and the first comprehension iterable are visited outside their body scope;
 targets, filters and results follow compiler order (dict value before key).
@@ -143,7 +149,7 @@ The production subclass.  Contains all the rules that make the generated code co
 - `probability_try` — encodes ~500 lines of AST grammar constraints (scope, f-strings, delete targets, comprehension restrictions, match statements, …).
 - `allowed_placements`, `builtin_choices`, `probability_try` — select and check
   local field constraints, including expression contexts and conversion flags.
-- `fix` — remaining structural repairs, including starred unpacking and pattern normalization.
+- `fix` — remaining structural repairs, including exception-handler ordering and pattern normalization.
 - `fix_result` — repairs the whole tree after generation (nonlocal hoisting, walrus scope, …).
 - `same_length` — enforces same-length pairs for `Compare`, `Dict`, `MatchClass`, `MatchMapping`, `arguments`.
 
