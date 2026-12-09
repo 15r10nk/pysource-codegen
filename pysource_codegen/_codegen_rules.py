@@ -275,6 +275,8 @@ class StdGenerator(AstGenerator):
     ) -> None:
         if not _blocks.prepare(node, context, attr_length, stop):
             raise Invalid("Compiler block limit exceeded")
+        if isinstance(node.node, (ast.Call, ast.ClassDef)):
+            context.keyword_names = set()
         if sys.version_info < (3, 10):
             return
         value = node.node
@@ -453,6 +455,16 @@ class StdGenerator(AstGenerator):
         stop: bool,
         context: Context,
     ) -> None:
+        if parent_node.parent_signature() == ("keyword", "arg") and self.use():
+            # Keep at least six candidates even when more names are in use.
+            # This sampling pool does not restrict which names the checker accepts.
+            keyword_candidates = [
+                f"name_{i}"
+                for i in range(len(context.keyword_names) + 6)
+                if f"name_{i}" not in context.keyword_names
+            ]
+            place(self.rand.choice(keyword_candidates))
+            return
         if parent_node.parent_signature() == ("ImportFrom", "level"):
             assert parent_node.parent is not None
             node = parent_node.parent.node
@@ -1695,6 +1707,10 @@ class StdGenerator(AstGenerator):
         index: int | None,
         value,
     ) -> None:
+        if isinstance(node.node, ast.keyword) and attr == "arg" and value is not None:
+            if value in context.keyword_names:
+                raise Invalid("Duplicate keyword argument")
+            context.keyword_names.add(value)
         if isinstance(node.node, ast.ImportFrom) and attr == "level":
             if not _import_level_allowed(node.node, value):
                 raise Invalid("Invalid relative import level")
@@ -2020,15 +2036,6 @@ class StdGenerator(AstGenerator):
                 for n in walk_function_nodes(node.body):
                     if isinstance(n, ast.Return):
                         n.value = None
-
-        if isinstance(node, (ast.ClassDef, ast.Call)) and self.use():
-            # unique keyword names
-            seen = set()
-            for i, kw in reversed(list(enumerate(node.keywords))):
-                if kw.arg:
-                    if kw.arg in seen:
-                        del node.keywords[i]
-                    seen.add(kw.arg)
 
         if isinstance(node, ast.Try) and self.use():
             node.handlers[:-1] = [

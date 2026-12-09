@@ -110,7 +110,10 @@ Generation dispatches to:
 - `generate_BuiltinNodeType` — produce a leaf value (identifier, int, string, or constant).
 
 `Context.copy()` is a native shallow dictionary copy: scalar flags are local to
-the child, while mutable block budgets remain shared between siblings.
+the child, while mutable block budgets and keyword-name sets remain shared
+between siblings. Each call/class gets a fresh keyword-name set in `prepare_node`;
+`context_after` registers explicit keyword names and rejects duplicates. Unpacking
+keywords (`arg=None`) are excluded from this set.
 
 `CompilerOrderTransformer` centralizes expression-scope traversal. Lambda defaults
 and the first comprehension iterable are visited outside their body scope;
