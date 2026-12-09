@@ -15,6 +15,7 @@ from ._blocks import BlockBudget, ComprehensionBudget
 from .types import BuiltinNodeType
 from .types import NodeType
 from .types import UnionNodeType
+from ._values import Values
 
 # A generated value can be either an AST node or one of the builtin leaf values
 GeneratedValue = Union[ast.AST, str, int, float, bytes, bool, None]
@@ -608,6 +609,12 @@ class AstGenerator:
         """Finite allowed leaf values, or None for an unrestricted builtin."""
         return None
 
+    def builtin_values(
+        self, child: NodeRef, context: Context
+    ) -> Values[GeneratedValue] | None:
+        """Value generation and validation for a constrained leaf field."""
+        return None
+
     def generate_BuiltinNodeType(
         self,
         place: Callable[[GeneratedValue], NodeRef],
@@ -622,6 +629,13 @@ class AstGenerator:
         choices = self.builtin_choices(parent_node, context) if parent_node else None
         if choices is not None and self.use():
             place(choices[0] if len(choices) == 1 else self.rand.choice(choices))
+            return
+
+        values = self.builtin_values(parent_node, context) if parent_node else None
+        if values is not None and self.use():
+            value = values.generate(self.rand)
+            assert values.accepts(value), "Value generator violated its own constraints"
+            place(value)
             return
 
         result: str | int | float | bytes | bool | None

@@ -110,4 +110,7 @@ class AstChecker(StdGenerator):
         choices = self.builtin_choices(parent_node, context)
         if choices is not None and target_node.node not in choices:
             raise _InvalidTree()
+        values = self.builtin_values(parent_node, context)
+        if values is not None and not values.accepts(target_node.node):
+            raise _InvalidTree()
         place(target_node.node)

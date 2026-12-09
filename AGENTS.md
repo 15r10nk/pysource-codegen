@@ -24,6 +24,7 @@ pysource_codegen/         # Main package
   _generator.py           # Core recursive AST generator (AstGenerator base class + NodeRef)
   _codegen_rules.py       # StdGenerator: all validity rules / probability_try / fix
   _checker.py             # AstChecker: deterministic replaying checker (used by is_valid_ast)
+  _values.py              # Values protocol and context-free StringValues domains
   _scopes.py              # Shared compiler-order traversal, annotation boundaries and walrus state
   _limits.py              # Runtime detection of f-string nesting limits
   _utils.py               # Helpers: ast_dump, unparse, equal_ast, walk_*, arguments …
@@ -100,6 +101,7 @@ Abstract base class for generation.  Subclasses override hooks:
 | `none_allowed(parent, parents)` | Whether a `?`-quantity field may be `None` here |
 | `allowed_placements(child, quantity, context)` | Shared allowed decisions for fields (`Placement.CHILD` or `Placement.NONE`) |
 | `builtin_choices(child, context)` | Shared finite allowed leaf values, or `None` for an unrestricted builtin |
+| `builtin_values(child, context)` | Value domain with `generate(rand)` and `accepts(value)` methods, or `None` for legacy leaf generation |
 | `prepare_node(node, context, attr_length, stop)` | Plan capture-bearing child slots using the chosen list lengths |
 | `context_after(context, child_context, node, attr, index, value)` | Check completed fields and advance shared state without repairing the field |
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
@@ -112,6 +114,16 @@ Generation dispatches to:
   At the growth limit, preferred terminal types are checked first. Probe generators
   set `inspect_all_alternatives = True` to retain the complete alternative search.
 - `generate_BuiltinNodeType` — produce a leaf value (identifier, int, string, or constant).
+
+`Values` separates leaf generation from validation. The generator calls
+`generate(rand)` and asserts `accepts(value)` on the result; the checker only calls
+`accepts`. Domain selection resolves AST context first, keeping value classes
+independent of `NodeRef` and scope state. `StringValues` handles nonempty string
+parts of f-strings/templates, forbidden format-spec braces and the existing
+pre-3.12 escape policy. Its checker accepts arbitrary matching strings, not just
+the sampling alphabet. Probe generation can skip a domain and use the legacy
+leaf generator without running the consistency assertion. Adjacent text merging
+remains a separate structural repair for now.
 
 `Context.copy()` is a native shallow dictionary copy: scalar flags are local to
 the child, while mutable block budgets and keyword-name sets remain shared
@@ -171,7 +183,8 @@ A deterministic checker built on top of `StdGenerator`.  Given an existing `tree
 - `_should_place_none` checks whether the target field is actually `None` and validates that decision against the shared `allowed_placements` rules.
 - `_choose_match_names` reads capture allocations from the target; the inherited `_split_required_match_names` validates them using the same bounds as random generation.
 - `generate_BuiltinNodeType` checks the builtin type and any shared
-  `builtin_choices` restriction before copying the leaf value from the target.
+  `builtin_choices`/`builtin_values` restrictions before copying the leaf value
+  from the target.
 - Invalid trees (wrong lengths, missing attributes, etc.) surface as `_InvalidTree`, `AttributeError`, or `IndexError` → `check()` returns `False`.
 
 ### `is_valid_ast`  (`_codegen.py`)

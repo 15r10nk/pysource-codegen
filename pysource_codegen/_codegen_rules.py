@@ -9,6 +9,8 @@ from typing import Callable
 from typing import ClassVar
 
 from . import _blocks
+from ._values import StringValues
+from ._values import Values
 from ._scopes import CompilerOrderTransformer
 from ._scopes import defaults
 from ._scopes import fix_comprehensions
@@ -129,11 +131,6 @@ def _pattern_constant_allowed(value: object, node: NodeRef) -> bool:
     if numeric:
         return real or imaginary
     return real or imaginary or type(value) in (str, bytes, bool, type(None))
-
-
-InterpolationOrFormattedValue = (ast.FormattedValue,)
-if sys.version_info >= (3, 14):
-    InterpolationOrFormattedValue += (ast.Interpolation,)  # type: ignore
 
 
 if sys.version_info >= (3, 14):
@@ -467,6 +464,30 @@ class StdGenerator(AstGenerator):
                 return (0,)
             return (0, 1)
         return None
+
+    def builtin_values(
+        self, child: NodeRef, context: Context
+    ) -> Values[GeneratedValue] | None:
+        constant = child.parent
+        if (
+            child.parent_attr == "value"
+            and constant is not None
+            and isinstance(constant.node, ast.Constant)
+            and constant.parent is not None
+            and isinstance(constant.parent.node, JoinedStrOrTemplateStr)
+            and constant.parent_attr == "values"
+        ):
+            text = constant.parent
+            in_format_spec = text.parent is not None and text.parent_signature() in (
+                ("FormattedValue", "format_spec"),
+                ("Interpolation", "format_spec"),
+            )
+            return StringValues(
+                nonempty=True,
+                forbidden_characters="{}" if in_format_spec else "",
+                allow_escapes=py312plus or context.fstring_value_depth == 0,
+            )
+        return super().builtin_values(child, context)
 
     def generate_BuiltinNodeType(
         self,
@@ -1952,6 +1973,7 @@ class StdGenerator(AstGenerator):
                 not py312plus
                 and context.fstring_value_depth > 0
                 and isinstance(node.value, str)
+                and p_info not in (("JoinedStr", "values"), ("TemplateStr", "values"))
                 and "\\" in repr(node.value)
                 and self.use()
             ):
@@ -1962,48 +1984,6 @@ class StdGenerator(AstGenerator):
                 # constant with such a value inside a FormattedValue.value
                 # produces e.g. f"{'\\\\' !s}" which is a SyntaxError on <3.12.
                 # Replace with a safe string whose repr() contains no backslash.
-                node.value = " "
-
-            if (
-                (
-                    p_info == ("JoinedStr", "values")
-                    or p_info == ("TemplateStr", "values")
-                )
-                and not isinstance(node.value, str)
-                and self.use()
-            ):
-                # TODO: better format string generation
-                node.value = str(node.value)
-
-            if (
-                not py312plus
-                and (
-                    p_info == ("JoinedStr", "values")
-                    or p_info == ("TemplateStr", "values")
-                )
-                and isinstance(node.value, str)
-                and "\\" in node.value
-                # On 3.9–3.11, backslashes inside the *expression* part of
-                # an f-string (`{...}`) are forbidden.  When this JoinedStr
-                # is nested inside a FormattedValue.value, the backslash ends
-                # up in the expression part of the outer f-string.
-                and context.fstring_value_depth > 0
-                and self.use()
-            ):
-                # Strip backslashes so the tree is always representable.
-                # An empty result is handled by the next (empty → " ") block.
-                node.value = node.value.replace("\\", "")
-
-            if self.use(
-                (
-                    p_info == ("JoinedStr", "values")
-                    or p_info == ("TemplateStr", "values")
-                )
-                and node.value == ""
-            ):
-                # An empty-string Constant inside a JoinedStr/TemplateStr is
-                # silently dropped by ast.parse(ast.unparse(...)), so it does
-                # not round-trip.  Replace it with a single space.
                 node.value = " "
 
         if isinstance(node, JoinedStrOrTemplateStr) and self.use():
@@ -2023,14 +2003,6 @@ class StdGenerator(AstGenerator):
                 else:
                     new_values.append(v)
             node.values = new_values
-            for merged in node.values:
-                if not isinstance(merged, ast.Constant) or not isinstance(
-                    merged.value, str
-                ):
-                    continue
-                mv = merged.value
-                if not py312plus and "\\" in mv and context.fstring_value_depth > 0:
-                    merged.value = mv = mv.replace("\\", "")
 
         if isinstance(node, ast.AsyncFunctionDef) and self.use():
             if any(
@@ -2091,19 +2063,10 @@ class StdGenerator(AstGenerator):
                 for comp in node.generators:
                     comp.is_async = 0
 
-        if (
-            isinstance(node, InterpolationOrFormattedValue)
-            and isinstance(node.format_spec, ast.JoinedStr)
-            and self.use()
-        ):
-            for const in node.format_spec.values:
-                if isinstance(const, ast.Constant):
-                    assert isinstance(const.value, str)
-                    const.value = const.value.replace("{", "").replace("}", "")
-
         if sys.version_info >= (3, 12):
 
             use = self.use
+
             def cleanup_annotation(
                 annotation: ast.expr,
                 stop_at_inner_scopes: bool = False,
