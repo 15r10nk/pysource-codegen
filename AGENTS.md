@@ -81,6 +81,10 @@ Key methods:
 - `unknown_attr(attr, index=None)` — create a child ref whose node is not yet known (used during generation before the child is placed).
 - `new_child(value, attr, index=None)` — create a child ref after placement.
 
+During list generation, `field_length` records the selected length on the parent
+reference. Shared placement rules use it to identify the last child without
+looking ahead in an incomplete AST or adding checker-specific selection logic.
+
 ### `AstGenerator`  (`_generator.py`)
 
 Abstract base class for generation.  Subclasses override hooks:
@@ -130,6 +134,11 @@ deleting any elements. Nested sequences are independent; expression unpacking
 can still contain multiple starred elements. The checker uses the same rule
 while rebuilding the target tree.
 
+Try nodes generate `finalbody` before `handlers`. Shared list bounds require
+handlers when finally is empty and forbid `else` without handlers. A bare handler
+is allowed only at the last planned position; `except*` always requires a type.
+When compiler limits rule out handlers, ordinary try nodes must select finally.
+
 `CompilerOrderTransformer` centralizes expression-scope traversal. Lambda defaults
 and the first comprehension iterable are visited outside their body scope;
 targets, filters and results follow compiler order (dict value before key).
@@ -149,7 +158,7 @@ The production subclass.  Contains all the rules that make the generated code co
 - `probability_try` — encodes ~500 lines of AST grammar constraints (scope, f-strings, delete targets, comprehension restrictions, match statements, …).
 - `allowed_placements`, `builtin_choices`, `probability_try` — select and check
   local field constraints, including expression contexts and conversion flags.
-- `fix` — remaining structural repairs, including exception-handler ordering and pattern normalization.
+- `fix` — remaining structural repairs, including f-string text and pattern normalization.
 - `fix_result` — repairs the whole tree after generation (nonlocal hoisting, walrus scope, …).
 - `same_length` — enforces same-length pairs for `Compare`, `Dict`, `MatchClass`, `MatchMapping`, `arguments`.
 

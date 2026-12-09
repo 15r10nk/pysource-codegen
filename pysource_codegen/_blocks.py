@@ -221,6 +221,10 @@ def prepare(node: NodeRef, context: Context, attr_length, stop: bool) -> bool:
     if name in ("With", "AsyncWith"):
         length = attr_length("items", stop)
         return context.blocks.require(BlockCost(length, length))
+    if name == "TryStar" and attr_length("finalbody", stop):
+        # Reserve the mandatory except* handler and finally together before a
+        # yield in finally can add cleanup costs to the surrounding function.
+        return context.blocks.require(BlockCost(3, 3))
     return True
 
 
@@ -270,8 +274,7 @@ def _statement_cost(node: NodeRef, attr: str) -> BlockCost:
             cost = 1
         elif attr == "body":
             handlers = bool(getattr(node.node, "handlers"))
-            # An otherwise empty Try receives a finally block in fix().
-            cost = int(final or not handlers) + handlers
+            cost = int(final) + handlers
         elif attr in ("handlers", "orelse"):
             cost = int(final) + (attr == "handlers")
     elif name == "ExceptHandler" and attr == "body":
@@ -304,8 +307,6 @@ def length_max(node: NodeRef, attr: str, context: Context) -> int | None:
     if name in ("With", "AsyncWith") and attr == "items":
         return remaining
     if name in ("Try", "TryStar"):
-        if attr == "orelse" and not getattr(node.node, "handlers", ()):
-            return 0
         if attr == "finalbody" and remaining < (3 if name == "TryStar" else 1):
             return 0
         if attr == "handlers":

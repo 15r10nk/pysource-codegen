@@ -1,0 +1,5 @@
+import ast
+from ast import TryStar  # noqa: F401 - requires except* AST nodes
+
+tree = ast.parse('try:\n    pass\nexcept* A:\n    pass')
+tree.body[0].handlers[0].type = None

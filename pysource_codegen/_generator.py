@@ -191,6 +191,8 @@ class NodeRef:
     parent_attr: str = ""
     parent_attr_index: int | None = None
     node: ast.AST | None = None
+    # Selected length of the list field whose children are being generated.
+    field_length: int | None = None
 
     def __getattr__(self, name: str) -> NodeRef | list[NodeRef] | None:
         value = getattr(self.node, name)
@@ -532,9 +534,12 @@ class AstGenerator:
                 store_fixed_child(current_idx, child_context)
 
             if "*" in quantity:
-                for _ in range(attr_length(attr_name, stop)):
+                length = attr_length(attr_name, stop)
+                new_node.field_length = length
+                for _ in range(length):
                     gen()
             else:
+                new_node.field_length = None
                 gen()
 
     def generate_UnionNodeType(

@@ -2041,15 +2041,6 @@ class StdGenerator(AstGenerator):
                     if isinstance(n, ast.Return):
                         n.value = None
 
-        if isinstance(node, ast.Try) and self.use():
-            node.handlers[:-1] = [
-                handler for handler in node.handlers[:-1] if handler.type is not None
-            ]
-            if self.use(not node.handlers):
-                node.orelse = []
-            if self.use(not node.handlers and not node.finalbody):
-                node.finalbody = [ast.Pass()]
-
         # pattern matching
         if sys.version_info >= (3, 10):
 
@@ -2732,6 +2723,19 @@ class StdGenerator(AstGenerator):
         self, node: NodeRef, attr_name: str, context: Context | None
     ) -> tuple[int, int | None]:
         minimum, maximum = super().attr_length_bounds(node, attr_name, context)
+        if type(node.node).__name__ in ("Try", "TryStar"):
+            if attr_name == "handlers" and not getattr(node.node, "finalbody", ()):
+                minimum = max(minimum, 1)
+            elif attr_name == "orelse" and not getattr(node.node, "handlers", ()):
+                maximum = 0
+            elif (
+                attr_name == "finalbody"
+                and isinstance(node.node, ast.Try)
+                and context is not None
+                and _blocks.length_max(node, "handlers", context) == 0
+            ):
+                # With no room for an except handler, finally is mandatory.
+                minimum = 1
         if context is not None:
             block_maximum = _blocks.length_max(node, attr_name, context)
             if block_maximum is not None:
@@ -2748,15 +2752,19 @@ class StdGenerator(AstGenerator):
             and child.parent.node.pattern is not None  # type: ignore[union-attr]
         ):
             return False
-        # ExceptHandler.type must not be None when ExceptHandler is inside TryStar.handlers
         if (
             child.parent_attr == "type"
-            and type(child.parent.node).__name__ == "ExceptHandler"  # type: ignore[union-attr]
-            and child.parent.parent is not None  # type: ignore[union-attr]
-            and child.parent.parent_attr == "handlers"  # type: ignore[union-attr]
-            and type(child.parent.parent.node).__name__ == "TryStar"  # type: ignore[union-attr]
+            and child.parent is not None
+            and isinstance(child.parent.node, ast.ExceptHandler)
         ):
-            return False
+            handler = child.parent
+            owner = handler.parent
+            if owner is not None and handler.parent_attr == "handlers":
+                if type(owner.node).__name__ == "TryStar":
+                    return False
+                if isinstance(owner.node, ast.Try):
+                    assert owner.field_length is not None
+                    return handler.parent_attr_index == owner.field_length - 1
         return True
 
     def attr_order(self, ast_type_name: str, field_names: list[str]) -> list[str]:
