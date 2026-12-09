@@ -2745,7 +2745,11 @@ class StdGenerator(AstGenerator):
     ) -> tuple[int, int | None]:
         minimum, maximum = super().attr_length_bounds(node, attr_name, context)
         if context is not None:
-            maximum = _blocks.length_max(node, attr_name, context)
+            block_maximum = _blocks.length_max(node, attr_name, context)
+            if block_maximum is not None:
+                maximum = (
+                    block_maximum if maximum is None else min(maximum, block_maximum)
+                )
         return minimum, maximum
 
     def none_allowed(self, child: NodeRef) -> bool:

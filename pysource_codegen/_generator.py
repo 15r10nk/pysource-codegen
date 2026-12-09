@@ -314,6 +314,8 @@ class AstGenerator:
     def attr_length_bounds(
         self, node: NodeRef, attr_name: str, context: Context | None
     ) -> tuple[int, int | None]:
+        if isinstance(node.node, ast.arguments) and attr_name == "defaults":
+            return 0, len(node.node.posonlyargs) + len(node.node.args)
         return self.min_attr_length(type(node.node).__name__, attr_name), None
 
     def none_allowed(self, child: NodeRef) -> bool:
@@ -396,9 +398,9 @@ class AstGenerator:
                     return attr_length(attrs[0], stop)
 
             if ast_type_name == "arguments" and attr_name == "defaults":
-                # defaults of function arguments map to args and posonlyargs (but not all have default args)
-                min = 0
-                max = attr_length("posonlyargs", stop) + attr_length("args", stop)
+                # Positional parameters are generated before their defaults.
+                min, max = self.attr_length_bounds(parent_node, attr_name, context)
+                assert max is not None
                 ranges[attr_name] = self.rand.randint(min, max)
 
             elif attr_name not in ranges:
