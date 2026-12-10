@@ -2186,7 +2186,7 @@ class StdGenerator(AstGenerator):
         node = fix_comprehensions(node, self.use, allow_target_reads=py312plus)
         if sys.version_info >= (3, 14):
             for n in walk_childs_first(node):
-                if isinstance(n, ast.Interpolation) and self.use():
+                if isinstance(n, ast.Interpolation) and self.use(n.str is not None):
                     if not interpolation_text_matches(n):
                         # https://github.com/python/cpython/issues/138774
                         # 3.14.0 cannot unparse Interpolation.str=None; fixed in
