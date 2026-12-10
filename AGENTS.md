@@ -122,8 +122,10 @@ independent of `NodeRef` and scope state. `StringValues` handles nonempty string
 parts of f-strings/templates, forbidden format-spec braces and the existing
 pre-3.12 escape policy. Its checker accepts arbitrary matching strings, not just
 the sampling alphabet. Probe generation can skip a domain and use the legacy
-leaf generator without running the consistency assertion. Adjacent text merging
-remains a separate structural repair for now.
+leaf generator without running the consistency assertion. Shared node-choice
+rules exclude adjacent Constant text parts before placement. On parsers requiring
+a format-spec text tail, the penultimate slot is reserved for an expression so
+the final text slot cannot become impossible to fill.
 
 `Context.copy()` is a native shallow dictionary copy: scalar flags are local to
 the child, while mutable block budgets and keyword-name sets remain shared

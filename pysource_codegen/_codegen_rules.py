@@ -618,6 +618,25 @@ class StdGenerator(AstGenerator):
             "FormattedValue",
         ):
             raise Invalid
+        if (
+            child_name == "Constant"
+            and p_attr == "values"
+            and isinstance(par.node, JoinedStrOrTemplateStr)
+        ):
+            if self.use(
+                bool(par.node.values)
+                and isinstance(par.node.values[-1], ast.Constant)
+            ):
+                raise Invalid("Adjacent string text parts do not round-trip")
+            if (
+                format_spec_trailing_empty_text
+                and _is_format_spec(par)
+                and par.field_length is not None
+                and node.parent_attr_index == par.field_length - 2
+                and self.use()
+            ):
+                # Leave an expression slot before the mandatory trailing text.
+                raise Invalid("A format-spec text tail needs a preceding expression")
 
         if 0:
             if (
@@ -2018,24 +2037,6 @@ class StdGenerator(AstGenerator):
                 # produces e.g. f"{'\\\\' !s}" which is a SyntaxError on <3.12.
                 # Replace with a safe string whose repr() contains no backslash.
                 node.value = " "
-
-        if isinstance(node, JoinedStrOrTemplateStr) and self.use():
-            # CPython's parser merges adjacent Constant string parts when
-            # round-tripping through unparse→parse (e.g. [Const("'"), Const("'")]
-            # becomes [Const("''")]).  Pre-merge them here so the tree is stable.
-            new_values: list[ast.expr] = []
-            for v in node.values:
-                if (
-                    new_values
-                    and isinstance(new_values[-1], ast.Constant)
-                    and isinstance(v, ast.Constant)
-                    and isinstance(new_values[-1].value, str)
-                    and isinstance(v.value, str)
-                ):
-                    new_values[-1].value += v.value  # type: ignore[union-attr]
-                else:
-                    new_values.append(v)
-            node.values = new_values
 
         if isinstance(node, ast.AsyncFunctionDef) and self.use():
             if any(
