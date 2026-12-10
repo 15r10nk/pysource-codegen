@@ -56,6 +56,8 @@ class Context:
     # Shared by all parameter kinds of one arguments node, including *args/**kwargs.
     argument_names: set[str] = field(default_factory=set)
     type_parameters: TypeParameterState = field(default_factory=TypeParameterState)
+    # Literal keys already placed in this mapping pattern; attributes stay dynamic.
+    pattern_keys: set[object] = field(default_factory=set)
 
     # True in positions where an Await expression can be used.
     can_await: bool = False

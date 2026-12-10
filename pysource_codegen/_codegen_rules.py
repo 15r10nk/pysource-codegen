@@ -111,10 +111,16 @@ _pattern_children = {
 }
 
 
-def _pattern_values(node: NodeRef) -> PatternValues:
+def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
     position = node.parent_signature()
+    key = node
+    offset: int | float | complex = 0
+    sign = 1
     if position == ("UnaryOp", "operand"):
         assert node.parent is not None
+        key = node.parent
+        assert isinstance(key.node, ast.UnaryOp)
+        sign = -1 if isinstance(key.node.op, ast.USub) else 1
         position = node.parent.parent_signature()
         kind = "number"
     else:
@@ -123,7 +129,17 @@ def _pattern_values(node: NodeRef) -> PatternValues:
         kind = "real"
     elif position == ("BinOp", "right"):
         kind = "imaginary"
-    return PatternValues(kind)
+        assert node.parent is not None
+        key = node.parent
+        assert isinstance(key.node, ast.BinOp)
+        offset = ast.literal_eval(key.node.left)
+        sign = -1 if isinstance(key.node.op, ast.Sub) else 1
+    excluded = (
+        frozenset(context.pattern_keys)
+        if key.parent_signature() == ("MatchMapping", "keys")
+        else frozenset()
+    )
+    return PatternValues(kind, excluded, offset, sign)
 
 
 if sys.version_info >= (3, 14):
@@ -296,6 +312,8 @@ class StdGenerator(AstGenerator):
         elif isinstance(value, ast.MatchStar):
             slots = [("name", None)]
         elif isinstance(value, (ast.MatchSequence, ast.MatchMapping, ast.MatchClass)):
+            if isinstance(value, ast.MatchMapping):
+                context.pattern_keys = set()
             attrs = (
                 ("patterns", "kwd_patterns")
                 if isinstance(value, ast.MatchClass)
@@ -475,7 +493,7 @@ class StdGenerator(AstGenerator):
             and constant is not None
             and context.in_pattern_value
         ):
-            return _pattern_values(constant)
+            return _pattern_values(constant, context)
         if (
             child.parent_attr == "value"
             and constant is not None
@@ -1843,6 +1861,15 @@ class StdGenerator(AstGenerator):
         if type(node.node).__name__ == "comprehension" and attr == "is_async" and value:
             if not _blocks.async_loop(context):
                 raise Invalid("Compiler block limit exceeded")
+        if type(node.node).__name__ == "MatchMapping" and attr == "keys":
+            try:
+                key = ast.literal_eval(value)
+            except (ValueError, TypeError):
+                pass  # Attribute keys are resolved at runtime.
+            else:
+                if self.use(key in context.pattern_keys):
+                    raise Invalid("Duplicate literal key in mapping pattern")
+                context.pattern_keys.add(key)
         if not py310plus or not child_context.in_match_case_pattern:
             return
 
@@ -1884,31 +1911,6 @@ class StdGenerator(AstGenerator):
             else ""
         )
         p_info = (p_type, p_attr)
-
-        if p_info == ("MatchMapping", "keys"):
-            # Attribute keys are resolved at runtime. Only literal values can be
-            # deduplicated here; do so before allocating their captures.
-            assert node_ref.parent is not None
-            assert node_ref.parent_attr_index is not None
-            previous_keys = getattr(node_ref.parent.node, "keys")[
-                : node_ref.parent_attr_index
-            ]
-            previous_values = []
-            for key in previous_keys:
-                try:
-                    previous_values.append(ast.literal_eval(key))
-                except (ValueError, TypeError):
-                    pass
-            try:
-                value = ast.literal_eval(node)
-            except (ValueError, TypeError):
-                pass
-            else:
-                if value in previous_values:
-                    replacement = 0
-                    while replacement in previous_values:
-                        replacement += 1
-                    node = ast.Constant(value=replacement)
 
         if hasattr(ast, "ExtSlice") and isinstance(node, ast.ExtSlice) and self.use():
             # ExtSlice only round-trips when it has ≥2 dims AND at least one is a

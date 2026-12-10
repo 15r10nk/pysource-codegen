@@ -132,6 +132,9 @@ String and bytes constants are no longer replaced after placement.
 `PatternValues` shares literal-category selection and validation, including exact
 singleton identity and real/imaginary numeric positions. MatchValue and
 MatchSingleton nodes are never converted into one another after generation.
+Mapping patterns collect completed literal keys in a per-pattern set. The value
+domain excludes collisions when selecting a direct literal, unary operand or the
+last component of a complex literal. Dynamic attribute keys are left to runtime.
 
 `Context.copy()` is a native shallow dictionary copy: scalar flags are local to
 the child, while mutable block budgets and keyword-name sets remain shared

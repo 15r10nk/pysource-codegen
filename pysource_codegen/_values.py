@@ -80,6 +80,9 @@ class PatternValues:
     """Literal categories of Python's pattern grammar, independent of AST paths."""
 
     kind: str
+    excluded: frozenset[object] = frozenset()
+    offset: int | float | complex = 0
+    sign: int = 1
 
     def generate(self, rand: Random) -> str | int | float | complex | bytes | bool | None:
         candidates = [
@@ -92,7 +95,17 @@ class PatternValues:
             rand.uniform(0, 20),
             rand.randint(0, 20) * 1j,
         ]
-        return rand.choice([value for value in candidates if self.accepts(value)])
+        allowed = [value for value in candidates if self.accepts(value)]
+        if allowed:
+            return rand.choice(allowed)
+        # A long mapping may exhaust the sampling pool. Numeric literals still
+        # provide an unbounded choice, including the imaginary part of a BinOp.
+        assert self.kind != "singleton"
+        value: int | complex = 0j if self.kind == "imaginary" else 0
+        step = 1j if self.kind == "imaginary" else 1
+        while not self.accepts(value):
+            value += step
+        return value
 
     def accepts(self, value: object) -> bool:
         singleton = value is None or type(value) is bool
@@ -113,12 +126,21 @@ class PatternValues:
             and math.copysign(1, value.imag) > 0
         )
         if self.kind == "real":
-            return real
-        if self.kind == "imaginary":
-            return imaginary
-        if self.kind == "number":
-            return real or imaginary
-        return (
-            real or imaginary or type(value) in (str, bytes)
-            or (self.kind == "key" and singleton)
+            allowed = real
+        elif self.kind == "imaginary":
+            allowed = imaginary
+        elif self.kind == "number":
+            allowed = real or imaginary
+        else:
+            allowed = (
+                real or imaginary or type(value) in (str, bytes)
+                or (self.kind == "key" and singleton)
+            )
+        if not allowed:
+            return False
+        key = (
+            self.offset + self.sign * value
+            if isinstance(value, (int, float, complex))
+            else value
         )
+        return key not in self.excluded
