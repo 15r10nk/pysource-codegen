@@ -187,7 +187,11 @@ and the first comprehension iterable are visited outside their body scope;
 targets, filters and results follow compiler order (dict value before key).
 Comprehension walrus repairs run once in `fix_result`, with one state per active
 scope, instead of rescanning every nested subtree from each enclosing node.
-Scope-name collection, nonlocal analysis and annotation cleanup reuse this walk.
+Scope-name collection and nonlocal analysis reuse this walk. Annotation
+restrictions are selected before generating children: generic function
+annotations and generic class bases/keywords enter a type scope. Nested lambda
+bodies reset it, while comprehension walruses retain the enclosing type-scope
+restriction. Annotations are never rewritten to remove expressions.
 
 Import aliases choose `asname` before `name`, so the reserved-name check knows
 which name the import binds. Relative import levels use a shared predicate,
@@ -201,8 +205,9 @@ The production subclass.  Contains all the rules that make the generated code co
 - `probability_try` — encodes ~500 lines of AST grammar constraints (scope, f-strings, delete targets, comprehension restrictions, match statements, …).
 - `allowed_placements`, `builtin_choices`, `probability_try` — select and check
   local field constraints, including expression contexts and conversion flags.
-- `fix` — remaining structural repairs, including f-string text and pattern normalization.
-- `fix_result` — repairs the whole tree after generation (nonlocal hoisting, walrus scope, …).
+- `fix` — remaining async-generator return-value repair, pending deferred decisions.
+- `fix_result` — remaining scope-wide repairs (comprehension walruses, implicit
+  async-generator returns, and global/nonlocal declarations).
 - `same_length` — enforces same-length pairs for `Compare`, `Dict`, `MatchClass`, `MatchMapping`, `arguments`.
 
 ### `AstChecker`  (`_checker.py`)

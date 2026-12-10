@@ -97,6 +97,20 @@ def _import_level_allowed(node: ast.ImportFrom, value: GeneratedValue) -> bool:
     return isinstance(value, int) and value >= (1 if node.module is None else 0)
 
 
+def _is_generic_annotation(node: NodeRef, attr: str) -> bool:
+    position = (type(node.node).__name__, attr)
+    if position == ("arg", "annotation"):
+        arguments = node.parent
+        function = arguments.parent if arguments is not None else None
+        return function is not None and bool(getattr(function.node, "type_params", ()))
+    return position in (
+        ("FunctionDef", "returns"),
+        ("AsyncFunctionDef", "returns"),
+        ("ClassDef", "bases"),
+        ("ClassDef", "keywords"),
+    ) and bool(getattr(node.node, "type_params", ()))
+
+
 _reserved_bindings = {
     ("FunctionDef", "name"),
     ("AsyncFunctionDef", "name"),
@@ -1312,6 +1326,7 @@ class StdGenerator(AstGenerator):
     ) -> Context:
         node_type = type(node.node).__name__
         is_function_def = node_type in ("FunctionDef", "AsyncFunctionDef", "Lambda")
+        generic_annotation = py312plus and _is_generic_annotation(node, attr)
         ctx = context.copy()
         if (node_type, attr) == ("comprehension", "iter"):
             ctx.in_comprehension_iter = True
@@ -1402,7 +1417,8 @@ class StdGenerator(AstGenerator):
         ):
             ctx.can_await = True
         elif (
-            (attr == "body" and node_type in ("FunctionDef", "Lambda", "ClassDef"))
+            generic_annotation
+            or (attr == "body" and node_type in ("FunctionDef", "Lambda", "ClassDef"))
             or (node_type, attr)
             in (
                 ("TypeAlias", "value"),
@@ -1439,7 +1455,9 @@ class StdGenerator(AstGenerator):
         # --- in_async_context (stricter: only AsyncFunctionDef.body activates) ---
         if node_type == "AsyncFunctionDef" and attr == "body":
             ctx.in_async_context = True
-        elif node_type in ("FunctionDef", "Lambda", "ClassDef", "TypeAlias"):
+        elif generic_annotation or node_type in (
+            "FunctionDef", "Lambda", "ClassDef", "TypeAlias"
+        ):
             ctx.in_async_context = False
         elif (node_type, attr) in (
             ("AsyncFunctionDef", "returns"),
@@ -1696,8 +1714,8 @@ class StdGenerator(AstGenerator):
         ):
             ctx.in_lazy_import = False
 
-        # --- in_type_scope: inside TypeAlias.value or TypeVar.bound or type_param default_value ---
-        if (node_type, attr) in (
+        # Type scopes also include generic function annotations and class bases.
+        if generic_annotation or (node_type, attr) in (
             ("TypeAlias", "value"),
             ("TypeVar", "bound"),
             # py3.13+: default_value has the same walrus/yield/await restrictions
@@ -1927,9 +1945,6 @@ class StdGenerator(AstGenerator):
     def fix(
         self, node: GeneratedValue, node_ref: NodeRef, context: Context
     ) -> GeneratedValue:
-        if not isinstance(node, ast.AST):
-            return node
-
         if isinstance(node, ast.AsyncFunctionDef) and self.use():
             if any(
                 isinstance(n, (ast.Yield, ast.YieldFrom))
@@ -1938,123 +1953,6 @@ class StdGenerator(AstGenerator):
                 for n in walk_function_nodes(node.body):
                     if isinstance(n, ast.Return):
                         n.value = None
-
-        if sys.version_info >= (3, 12):
-
-            use = self.use
-
-            def cleanup_annotation(
-                annotation: ast.expr,
-                stop_at_inner_scopes: bool = False,
-            ) -> ast.expr:
-                """Remove invalid constructs (walrus, yield, await) from an annotation.
-
-                ``stop_at_inner_scopes=True`` prevents recursion into comprehension
-                bodies (ListComp/SetComp/DictComp/GeneratorExp) and Lambda bodies.
-                Use this for annotation positions (e.g. AnnAssign.annotation on
-                3.14+) where walrus *inside* a comprehension or lambda is still
-                valid because those inner scopes have their own function frame.
-                Leave ``stop_at_inner_scopes=False`` for type-scope positions
-                (TypeVar.bound, TypeAlias.value, generic-function annotations) where
-                walrus is invalid even inside nested comprehensions.
-                """
-
-                class Transformer(CompilerOrderTransformer):
-                    if stop_at_inner_scopes:
-                        # Comprehensions and lambdas create their own implicit
-                        # function scope, so walrus/yield/await inside them is
-                        # valid in 3.14+ annotation contexts.  Stop recursion.
-                        def visit_ListComp(self, node):
-                            return node
-
-                        visit_SetComp = visit_ListComp
-                        visit_DictComp = visit_ListComp
-                        visit_GeneratorExp = visit_ListComp
-                        visit_Lambda = visit_ListComp
-
-                    def visit_NamedExpr(self, node: ast.NamedExpr):
-                        if not use():
-                            return self.generic_visit(node)
-                        return self.visit(node.value)
-
-                    def visit_Yield(
-                        self, node: ast.Yield
-                    ) -> ast.AST | list[ast.AST] | None:
-                        if not use():
-                            return self.generic_visit(node)
-                        if node.value is None:
-                            return ast.Constant(value=None)
-                        return self.visit(node.value)
-
-                    def visit_YieldFrom(
-                        self, node: ast.YieldFrom
-                    ) -> ast.AST | list[ast.AST] | None:
-                        if not use():
-                            return self.generic_visit(node)
-                        return self.visit(node.value)
-
-                    def visit_Await(
-                        self, node: ast.Await
-                    ) -> ast.AST | list[ast.AST] | None:
-                        if not use():
-                            return self.generic_visit(node)
-                        return self.visit(node.value)
-
-                return Transformer().visit(annotation)  # type: ignore[return-value]
-
-            if (
-                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and node.type_params
-            ):
-                for func_arg in [
-                    *node.args.posonlyargs,
-                    *node.args.args,
-                    *node.args.kwonlyargs,
-                    node.args.vararg,
-                    node.args.kwarg,
-                ]:
-                    if (
-                        func_arg is not None
-                        and func_arg.annotation is not None
-                        and self.use()
-                    ):
-                        func_arg.annotation = cleanup_annotation(func_arg.annotation)
-
-                if node.returns is not None and self.use():
-                    node.returns = cleanup_annotation(node.returns)
-
-            if isinstance(node, ast.ClassDef) and node.type_params:
-                node.bases = [cleanup_annotation(b) for b in node.bases]
-                for kw in node.keywords:
-                    if self.use():
-                        kw.value = cleanup_annotation(kw.value)
-
-                for n in ast.walk(node):
-                    if isinstance(n, ast.TypeAlias) and self.use():
-                        n.value = cleanup_annotation(n.value)
-
-            if isinstance(node, ast.ClassDef):
-                for n in ast.walk(node):
-                    if (
-                        isinstance(n, ast.TypeVar)
-                        and n.bound is not None
-                        and self.use()
-                    ):
-                        n.bound = cleanup_annotation(n.bound)
-
-            if isinstance(node, ast.AnnAssign) and self.use():
-                if py314plus:
-                    # PEP 649 (3.14+): walrus/yield/await at the top level of
-                    # AnnAssign.annotation are now invalid (lazy code object).
-                    # However, walrus/yield/await inside a comprehension or lambda
-                    # body remain valid because those inner scopes have their own
-                    # implicit function frame.  Use stop_at_inner_scopes=True so
-                    # cleanup_annotation does not descend into those boundaries.
-                    node.annotation = cleanup_annotation(
-                        node.annotation, stop_at_inner_scopes=True
-                    )
-                # else (3.12/3.13): walrus/yield/await are valid everywhere in
-                # AnnAssign.annotation — no cleanup needed.
 
         return node
 

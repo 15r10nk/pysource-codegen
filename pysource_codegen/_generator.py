@@ -119,7 +119,8 @@ class Context:
     in_ann_assign_target: bool = False
     # True inside Delete.targets but not behind Subscript.value/slice or Attribute.value
     in_delete_target: bool = False
-    # True inside TypeAlias.value or TypeVar.bound (type parameter scope)
+    # True inside TypeAlias.value, bounds/defaults, generic function annotations
+    # and generic class bases/keywords (type parameter scope).
     in_type_scope: bool = False
     # True inside a comprehension whose outer non-function scope is a type scope.
     # Walrus (:=) escapes comprehension scopes, so it would still target the type scope
