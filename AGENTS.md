@@ -135,6 +135,9 @@ the child, while mutable block budgets and keyword-name sets remain shared
 between siblings. Each call/class gets a fresh keyword-name set in `prepare_node`;
 `context_after` registers explicit keyword names and rejects duplicates. Unpacking
 keywords (`arg=None`) are excluded from this set.
+Class patterns use an independent name set for `kwd_attrs` and preserve their
+associated patterns. Duplicate attributes and multiple stars in sequence patterns
+are rejected directly, without renaming or deleting completed children.
 Each `arguments` node similarly gets a separate parameter-name set shared by
 positional-only, ordinary, keyword-only, variadic and keyword variadic parameters.
 Nested functions/lambdas, including those in defaults or annotations, use their

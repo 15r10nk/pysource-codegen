@@ -22,8 +22,6 @@ from ._limits import format_spec_trailing_empty_text
 from ._limits import template_not_equal_parser_bug
 from ._utils import arguments
 from ._utils import interpolation_text_matches
-from ._utils import only_firstone
-from ._utils import unique_by
 from ._utils import unparse
 from ._utils import walk_childs_first
 from ._utils import walk_function_nodes
@@ -59,6 +57,8 @@ def _identifier_names(position: tuple[str, str], context: Context) -> set[str] |
         return context.keyword_names
     if position == ("arg", "arg"):
         return context.argument_names
+    if position == ("MatchClass", "kwd_attrs"):
+        return context.keyword_names
     if position[0] in _type_parameter_nodes and position[1] == "name":
         return context.type_parameters.names
     return None
@@ -289,7 +289,7 @@ class StdGenerator(AstGenerator):
     ) -> None:
         if not _blocks.prepare(node, context, attr_length, stop):
             raise Invalid("Compiler block limit exceeded")
-        if isinstance(node.node, (ast.Call, ast.ClassDef)):
+        if type(node.node).__name__ in ("Call", "ClassDef", "MatchClass"):
             context.keyword_names = set()
         elif isinstance(node.node, ast.arguments):
             context.argument_names = set()
@@ -1832,11 +1832,11 @@ class StdGenerator(AstGenerator):
             and not interpolation_text_matches(node.node)
         ):
             raise Invalid("Interpolation text does not match its expression")
-        if attr in ("arg", "name") and value is not None:
+        if attr in ("arg", "name", "kwd_attrs") and value is not None:
             used_names = _identifier_names((type(node.node).__name__, attr), context)
             if used_names is not None:
                 if value in used_names:
-                    raise Invalid("Duplicate parameter or keyword name")
+                    raise Invalid("Duplicate parameter, keyword or pattern attribute")
                 used_names.add(value)
         if py313plus and attr == "type_params" and value.default_value is not None:
             context.type_parameters.default_seen = True
@@ -1903,22 +1903,6 @@ class StdGenerator(AstGenerator):
     def fix(
         self, node: GeneratedValue, node_ref: NodeRef, context: Context
     ) -> GeneratedValue:
-        if (
-            sys.version_info >= (3, 10)
-            and isinstance(node, str)
-            and node_ref.parent is not None
-            and isinstance(node_ref.parent.node, ast.MatchClass)
-            and node_ref.parent_attr == "kwd_attrs"
-        ):
-            # Resolve duplicates before their patterns receive capture budgets.
-            assert node_ref.parent_attr_index is not None
-            previous = node_ref.parent.node.kwd_attrs[: node_ref.parent_attr_index]
-            unique = node
-            suffix = 1
-            while unique in previous:
-                unique = f"{node}_{suffix}"
-                suffix += 1
-            return unique
         if not isinstance(node, ast.AST):
             return node
 
@@ -2069,13 +2053,6 @@ class StdGenerator(AstGenerator):
 
                 if len(node.patterns) == 1:
                     return node.patterns[0]
-
-            if isinstance(node, ast.MatchSequence):
-                only_firstone(node.patterns, lambda e: isinstance(e, ast.MatchStar))
-
-            if isinstance(node, ast.MatchClass):
-                node.kwd_attrs = unique_by(node.kwd_attrs, lambda e: e)
-                del node.kwd_patterns[len(node.kwd_attrs) :]
 
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp)):
             if self.use(not context.in_async_context):
