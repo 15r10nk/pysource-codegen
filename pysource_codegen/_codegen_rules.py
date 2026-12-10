@@ -521,6 +521,10 @@ class StdGenerator(AstGenerator):
         context: Context,
     ) -> None:
         position = parent_node.parent_signature()
+        if position == ("Interpolation", "str") and self.use():
+            # Derive expression text when unparsing, including after scope changes.
+            place(None)
+            return
         used_names = _identifier_names(position, context)
         if used_names is not None and self.use():
             # Keep at least six candidates even when more names are in use.
@@ -1813,6 +1817,14 @@ class StdGenerator(AstGenerator):
         index: int | None,
         value,
     ) -> None:
+        if (
+            sys.version_info >= (3, 14)
+            and isinstance(node.node, ast.Interpolation)
+            and attr == "format_spec"
+            and self.use(node.node.str is not None)
+            and not interpolation_text_matches(node.node)
+        ):
+            raise Invalid("Interpolation text does not match its expression")
         if attr in ("arg", "name") and value is not None:
             used_names = _identifier_names((type(node.node).__name__, attr), context)
             if used_names is not None:
@@ -2220,27 +2232,6 @@ class StdGenerator(AstGenerator):
         node = fix_comprehensions(node, self.use, allow_target_reads=py312plus)
         if sys.version_info >= (3, 14):
             for n in walk_childs_first(node):
-                if isinstance(n, ast.Interpolation) and self.use(n.str is not None):
-                    if not interpolation_text_matches(n):
-                        # https://github.com/python/cpython/issues/138774
-                        # 3.14.0 cannot unparse Interpolation.str=None; fixed in
-                        # 3.14.1 and 3.15.0a2. Keep the workaround for 3.14.0.
-                        if sys.version_info[:3] == (3, 14, 0):
-                            f_str = ast.JoinedStr(
-                                [
-                                    ast.FormattedValue(
-                                        value=n.value, conversion=-1, format_spec=None
-                                    )
-                                ]
-                            )
-                            f_str_repr = unparse(f_str)
-                            if f_str_repr.startswith(("f'''", 'f"""')):
-                                n.str = f_str_repr[5:-4]  # strip f"""{...}"""
-                            else:
-                                n.str = f_str_repr[3:-2]  # strip f"{...}"
-                        else:
-                            setattr(n, "str", None)
-
                 if (
                     template_not_equal_parser_bug
                     and isinstance(n, ast.Interpolation)
