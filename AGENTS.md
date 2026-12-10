@@ -135,6 +135,10 @@ MatchSingleton nodes are never converted into one another after generation.
 Mapping patterns collect completed literal keys in a per-pattern set. The value
 domain excludes collisions when selecting a direct literal, unary operand or the
 last component of a complex literal. Dynamic attribute keys are left to runtime.
+Case guards are generated before patterns. Shared placement rules allow an
+irrefutable pattern only in the final case (or a guarded case), and only in the
+last OR alternative. Container subpatterns reset that restriction. Cases and OR
+alternatives are never reordered or truncated after generation.
 
 `Context.copy()` is a native shallow dictionary copy: scalar flags are local to
 the child, while mutable block budgets and keyword-name sets remain shared

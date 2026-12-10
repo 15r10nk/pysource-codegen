@@ -170,20 +170,6 @@ else:
     JoinedStrOrTemplateStr = (ast.JoinedStr,)
 
 
-if sys.version_info >= (3, 10):
-
-    def match_wildcard(node: ast.AST) -> bool:
-        if isinstance(node, ast.MatchAs):
-            return (
-                node.pattern is None
-                or match_wildcard(node.pattern)
-                or node.name is None
-            )
-        if isinstance(node, ast.MatchOr):
-            return any(match_wildcard(p) for p in node.patterns)
-
-        # default: not a wildcard
-        return False
 
 
 class StdGenerator(AstGenerator):
@@ -462,6 +448,8 @@ class StdGenerator(AstGenerator):
             and isinstance(child.parent.node, ast.MatchAs)
             and child.parent_attr == "pattern"
         ):
+            if not context.allow_irrefutable_pattern and self.use():
+                return (Placement.CHILD,)
             if remaining or self._match_or_slot_has_later_alternatives(
                 child.parent, context
             ):
@@ -1029,6 +1017,11 @@ class StdGenerator(AstGenerator):
         context: Context,
     ) -> float | None:
         if (
+            not context.allow_irrefutable_pattern
+            and not self._remaining_pattern_names(context)
+        ):
+            raise Invalid("A refutable pattern cannot be a bare wildcard")
+        if (
             context.in_match_or_pattern
             and not self._remaining_pattern_names(context)
             and self._match_or_slot_has_later_alternatives(node, context)
@@ -1313,6 +1306,14 @@ class StdGenerator(AstGenerator):
             ctx.match_as_has_name = bool(self._remaining_pattern_names(context))
 
         if py310plus and (node_type, attr) == ("match_case", "pattern"):
+            owner = node.parent
+            last_case = True
+            if owner is not None:
+                assert owner.field_length is not None
+                last_case = node.parent_attr_index == owner.field_length - 1
+            ctx.allow_irrefutable_pattern = (
+                getattr(node.node, "guard") is not None or last_case
+            )
             names = self._planned_match_case_names(node)
             ctx.match_required_names = names
             ctx.match_used_names = frozenset()
@@ -1321,6 +1322,10 @@ class StdGenerator(AstGenerator):
             ctx.in_match_case_pattern = True
         elif context.in_match_case_pattern:
             if node_type == "MatchOr" and attr == "patterns":
+                ctx.allow_irrefutable_pattern = (
+                    context.allow_irrefutable_pattern
+                    and index == context.match_or_pattern_count - 1
+                )
                 ctx.match_required_names = context.match_or_required_names
                 ctx.match_used_names = frozenset()
                 ctx.in_match_or_pattern = True
@@ -1339,6 +1344,10 @@ class StdGenerator(AstGenerator):
                 "MatchSequence",
                 "MatchClass",
             ):
+                if node_type != "MatchAs":
+                    # A wildcard inside a container does not make the entire
+                    # sequence, mapping or class pattern irrefutable.
+                    ctx.allow_irrefutable_pattern = True
                 ctx.match_required_names = self._split_required_match_names(
                     context, node, attr, index
                 )
@@ -1916,31 +1925,6 @@ class StdGenerator(AstGenerator):
                 for n in walk_function_nodes(node.body):
                     if isinstance(n, ast.Return):
                         n.value = None
-
-        # pattern matching
-        if sys.version_info >= (3, 10):
-
-            if isinstance(node, ast.Match):
-                found = False
-                new_last = None
-                for i, case_ in reversed(list(enumerate(node.cases))):
-                    p = case_.pattern
-                    if match_wildcard(p) and case_.guard is None:
-                        if not found:
-                            new_last = node.cases[i]
-                            found = True
-                        del node.cases[i]
-                if new_last:
-                    node.cases.append(new_last)
-
-            if isinstance(node, ast.MatchOr):
-                for i, pattern in enumerate(node.patterns):
-                    if match_wildcard(pattern):
-                        node.patterns = node.patterns[: i + 1]
-                        break
-
-                if len(node.patterns) == 1:
-                    return node.patterns[0]
 
         if sys.version_info >= (3, 12):
 
@@ -2595,6 +2579,8 @@ class StdGenerator(AstGenerator):
         return True
 
     def attr_order(self, ast_type_name: str, field_names: list[str]) -> list[str]:
+        if ast_type_name == "match_case":
+            return ["guard", "pattern", "body"]
         if ast_type_name == "alias":
             # The imported name binds only when no explicit alias is present.
             return ["asname"] + [name for name in field_names if name != "asname"]
