@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import __future__
 import ast
-import math
 import sys
 from collections.abc import Iterable
 from typing import Callable
@@ -11,6 +10,7 @@ from typing import ClassVar
 from . import _blocks
 from ._values import StringValues
 from ._values import EscapeFreeConstants
+from ._values import PatternValues
 from ._values import Values
 from ._scopes import CompilerOrderTransformer
 from ._scopes import defaults
@@ -111,35 +111,19 @@ _pattern_children = {
 }
 
 
-def _pattern_constant_allowed(value: object, node: NodeRef) -> bool:
+def _pattern_values(node: NodeRef) -> PatternValues:
     position = node.parent_signature()
     if position == ("UnaryOp", "operand"):
         assert node.parent is not None
         position = node.parent.parent_signature()
-        numeric = True
+        kind = "number"
     else:
-        numeric = position[0] == "BinOp"
-    real = (
-        isinstance(value, (int, float))
-        and type(value) in (int, float)
-        and value >= 0
-        and (value != 0 or math.copysign(1, value) > 0)
-    )
-    imaginary = (
-        isinstance(value, complex)
-        and type(value) is complex
-        and value.real == 0
-        and value.imag >= 0
-        and math.copysign(1, value.real) > 0
-        and math.copysign(1, value.imag) > 0
-    )
+        kind = "literal" if position[0] == "MatchValue" else "key"
     if position == ("BinOp", "left"):
-        return real
-    if position == ("BinOp", "right"):
-        return imaginary
-    if numeric:
-        return real or imaginary
-    return real or imaginary or type(value) in (str, bytes, bool, type(None))
+        kind = "real"
+    elif position == ("BinOp", "right"):
+        kind = "imaginary"
+    return PatternValues(kind)
 
 
 if sys.version_info >= (3, 14):
@@ -484,6 +468,14 @@ class StdGenerator(AstGenerator):
         self, child: NodeRef, context: Context
     ) -> Values[GeneratedValue] | None:
         constant = child.parent
+        if child.parent_signature() == ("MatchSingleton", "value"):
+            return PatternValues("singleton")
+        if (
+            child.parent_signature() == ("Constant", "value")
+            and constant is not None
+            and context.in_pattern_value
+        ):
+            return _pattern_values(constant)
         if (
             child.parent_attr == "value"
             and constant is not None
@@ -565,28 +557,6 @@ class StdGenerator(AstGenerator):
                 place(sorted(remaining)[0])
                 return
             raise Invalid
-        if info.kind == "constant" and context.in_pattern_value:
-            assert parent_node is not None and parent_node.parent is not None
-            candidates = [
-                None,
-                True,
-                False,
-                "some const text",
-                b"some bytes",
-                self.rand.randint(0, 20),
-                self.rand.uniform(0, 20),
-                self.rand.randint(0, 20) * 1j,
-            ]
-            place(
-                self.rand.choice(
-                    [
-                        value
-                        for value in candidates
-                        if _pattern_constant_allowed(value, parent_node.parent)
-                    ]
-                )
-            )
-            return
         super().generate_BuiltinNodeType(
             place, parent_node, info, ast_type_name, depth, stop, context
         )
@@ -1915,10 +1885,6 @@ class StdGenerator(AstGenerator):
         )
         p_info = (p_type, p_attr)
 
-        if context.in_pattern_value and isinstance(node, ast.Constant):
-            if not _pattern_constant_allowed(node.value, node_ref) and self.use():
-                raise Invalid("Invalid constant in a pattern literal")
-
         if p_info == ("MatchMapping", "keys"):
             # Attribute keys are resolved at runtime. Only literal values can be
             # deduplicated here; do so before allocating their captures.
@@ -2031,19 +1997,6 @@ class StdGenerator(AstGenerator):
                         del node.cases[i]
                 if new_last:
                     node.cases.append(new_last)
-
-            if (
-                isinstance(node, ast.MatchValue)
-                and isinstance(node.value, ast.Constant)
-                and any(node.value.value is v for v in (None, True, False))
-                and isinstance(node.value.value, (type(None), bool))
-            ):
-                return ast.MatchSingleton(value=node.value.value)
-
-            if isinstance(node, ast.MatchSingleton) and not any(
-                node.value is v for v in (None, True, False)
-            ):
-                return ast.MatchValue(value=ast.Constant(value=node.value))
 
             if isinstance(node, ast.MatchOr):
                 for i, pattern in enumerate(node.patterns):

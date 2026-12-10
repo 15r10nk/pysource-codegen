@@ -129,6 +129,9 @@ the final text slot cannot become impossible to fill.
 `EscapeFreeConstants` selects expression constants directly under the legacy
 pre-3.12 f-string escape policy; the checker applies the same value predicate.
 String and bytes constants are no longer replaced after placement.
+`PatternValues` shares literal-category selection and validation, including exact
+singleton identity and real/imaginary numeric positions. MatchValue and
+MatchSingleton nodes are never converted into one another after generation.
 
 `Context.copy()` is a native shallow dictionary copy: scalar flags are local to
 the child, while mutable block budgets and keyword-name sets remain shared

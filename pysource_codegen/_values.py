@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from random import Random
 from typing import Protocol
 from typing import TypeVar
@@ -72,3 +73,52 @@ class EscapeFreeConstants:
         if self.allow_newlines and isinstance(value, str):
             value = value.replace("\n", "")
         return not isinstance(value, (str, bytes)) or "\\" not in repr(value)
+
+
+@dataclass(frozen=True)
+class PatternValues:
+    """Literal categories of Python's pattern grammar, independent of AST paths."""
+
+    kind: str
+
+    def generate(self, rand: Random) -> str | int | float | complex | bytes | bool | None:
+        candidates = [
+            None,
+            True,
+            False,
+            "some const text",
+            b"some bytes",
+            rand.randint(0, 20),
+            rand.uniform(0, 20),
+            rand.randint(0, 20) * 1j,
+        ]
+        return rand.choice([value for value in candidates if self.accepts(value)])
+
+    def accepts(self, value: object) -> bool:
+        singleton = value is None or type(value) is bool
+        if self.kind == "singleton":
+            return singleton
+        real = (
+            type(value) in (int, float)
+            and isinstance(value, (int, float))
+            and value >= 0
+            and (value != 0 or math.copysign(1, value) > 0)
+        )
+        imaginary = (
+            type(value) is complex
+            and isinstance(value, complex)
+            and value.real == 0
+            and value.imag >= 0
+            and math.copysign(1, value.real) > 0
+            and math.copysign(1, value.imag) > 0
+        )
+        if self.kind == "real":
+            return real
+        if self.kind == "imaginary":
+            return imaginary
+        if self.kind == "number":
+            return real or imaginary
+        return (
+            real or imaginary or type(value) in (str, bytes)
+            or (self.kind == "key" and singleton)
+        )

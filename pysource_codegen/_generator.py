@@ -18,7 +18,7 @@ from .types import UnionNodeType
 from ._values import Values
 
 # A generated value can be either an AST node or one of the builtin leaf values
-GeneratedValue = Union[ast.AST, str, int, float, bytes, bool, None]
+GeneratedValue = Union[ast.AST, str, int, float, complex, bytes, bool, None]
 
 
 class Invalid(Exception):
