@@ -73,6 +73,25 @@ def _is_future_import(node: ast.AST) -> bool:
     )
 
 
+def _future_import_allowed(node: NodeRef) -> bool:
+    assert isinstance(node.node, ast.ImportFrom)
+    if node.parent is None or node.parent_signature() != ("Module", "body"):
+        return False
+    assert isinstance(node.parent.node, ast.Module)
+    assert node.parent_attr_index is not None
+    for index, statement in enumerate(node.parent.node.body[: node.parent_attr_index]):
+        if (
+            index == 0
+            and isinstance(statement, ast.Expr)
+            and isinstance(statement.value, ast.Constant)
+            and isinstance(statement.value.value, str)
+        ):
+            continue
+        if not _is_future_import(statement):
+            return False
+    return all(alias.name in __future__.all_feature_names for alias in node.node.names)
+
+
 def _import_level_allowed(node: ast.ImportFrom, value: GeneratedValue) -> bool:
     # A missing module requires at least one leading dot. Levels have no
     # upper bound; the random generator only samples a small subset.
@@ -1813,6 +1832,10 @@ class StdGenerator(AstGenerator):
         if isinstance(node.node, ast.ImportFrom) and attr == "level":
             if not _import_level_allowed(node.node, value):
                 raise Invalid("Invalid relative import level")
+            if self.use(
+                _is_future_import(node.node) and not _future_import_allowed(node)
+            ):
+                raise Invalid("Invalid future import position or feature")
         if value == "__debug__":
             forbidden = (type(node.node).__name__, attr) in _reserved_bindings
             if isinstance(node.node, (ast.Name, ast.Attribute)) and attr in (
@@ -1884,47 +1907,6 @@ class StdGenerator(AstGenerator):
     ) -> GeneratedValue:
         if not isinstance(node, ast.AST):
             return node
-
-        p_attr = node_ref.parent_attr
-
-        p_type = (
-            type(node_ref.parent.node).__name__
-            if node_ref.parent is not None and node_ref.parent.node is not None
-            else ""
-        )
-        p_info = (p_type, p_attr)
-
-        if isinstance(node, ast.ImportFrom):
-            if _is_future_import(node):
-                header = p_info == ("Module", "body")
-                if header:
-                    assert node_ref.parent is not None
-                    assert node_ref.parent_attr_index is not None
-                    assert isinstance(node_ref.parent.node, ast.Module)
-                    preceding_statements = node_ref.parent.node.body[
-                        : node_ref.parent_attr_index
-                    ]
-                    for index, statement in enumerate(preceding_statements):
-                        if (
-                            index == 0
-                            and isinstance(statement, ast.Expr)
-                            and isinstance(statement.value, ast.Constant)
-                            and isinstance(statement.value.value, str)
-                        ):
-                            continue
-                        if not _is_future_import(statement):
-                            header = False
-                            break
-                if self.use(
-                    not header
-                    or any(
-                        alias.name not in __future__.all_feature_names
-                        for alias in node.names
-                    )
-                ):
-                    # Keep an ordinary import when it cannot be a compiler
-                    # directive. Replay applies the same repair in the checker.
-                    node.module = "_future"
 
         if isinstance(node, ast.AsyncFunctionDef) and self.use():
             if any(
