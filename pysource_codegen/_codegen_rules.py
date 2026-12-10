@@ -23,7 +23,6 @@ from ._limits import template_not_equal_parser_bug
 from ._utils import arguments
 from ._utils import interpolation_text_matches
 from ._utils import unparse
-from ._utils import walk_childs_first
 from ._utils import walk_function_nodes
 from ._utils import walk_until
 from pysource_codegen._generator import AstGenerator
@@ -410,6 +409,20 @@ class StdGenerator(AstGenerator):
         # These fields have no source representation at the given position.
         # Restrict placement before generating a child instead of deleting it.
         force_none = child.parent_attr == "type_comment"
+        if (
+            sys.version_info >= (3, 14)
+            and isinstance(parent, ast.Interpolation)
+            and child.parent_attr == "format_spec"
+        ):
+            # Early template parsers misread '!' in expression text when a
+            # format spec follows without an explicit conversion.
+            force_none = (
+                template_not_equal_parser_bug
+                and parent.conversion == -1
+                and "!" in (
+                    parent.str if isinstance(parent.str, str) else unparse(parent.value)
+                )
+            )
         if isinstance(parent, ast.ExceptHandler) and child.parent_attr == "name":
             force_none = parent.type is None
         elif isinstance(parent, ast.Raise) and child.parent_attr == "cause":
@@ -2047,24 +2060,6 @@ class StdGenerator(AstGenerator):
 
     def fix_result(self, node: ast.AST) -> ast.AST:
         node = fix_comprehensions(node, self.use, allow_target_reads=py312plus)
-        if sys.version_info >= (3, 14):
-            for n in walk_childs_first(node):
-                if (
-                    template_not_equal_parser_bug
-                    and isinstance(n, ast.Interpolation)
-                    and n.format_spec is not None
-                    and n.conversion == -1
-                    and "!" in (n.str if isinstance(n.str, str) else unparse(n.value))
-                    and self.use()
-                ):
-                    # CPython parser bug: when the expression text contains '!'
-                    # (only possible via '!=' / NotEq) AND a format_spec is
-                    # present AND there is no conversion flag, the parser
-                    # misidentifies '!' as the start of a conversion flag and
-                    # truncates 'str' at '!'.  Removing format_spec avoids the
-                    # round-trip failure (t'{0 != 0}' round-trips correctly).
-                    n.format_spec = None
-
         # Detect non-async FunctionDef bodies that become implicit async
         # generators: they contain both a yield/yield-from expression AND
         # an `await` inside an AnnAssign.annotation.  On pre-3.14 the
