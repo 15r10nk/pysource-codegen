@@ -1960,11 +1960,6 @@ class StdGenerator(AstGenerator):
                 if len(node.patterns) == 1:
                     return node.patterns[0]
 
-        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp)):
-            if self.use(not context.in_async_context):
-                for comp in node.generators:
-                    comp.is_async = 0
-
         if sys.version_info >= (3, 12):
 
             use = self.use
