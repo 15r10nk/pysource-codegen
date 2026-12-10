@@ -804,21 +804,6 @@ class StdGenerator(AstGenerator):
     ) -> float | None:
         return 30
 
-    def probability_try_ExtSlice(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
-        context: Context,
-    ) -> float | None:
-        if p_info == ("ExtSlice", "dims"):
-            # SystemError('extended slice invalid in nested slice')
-            raise Invalid
-        return None
-
     def probability_try_FormattedValue(
         self,
         node: NodeRef,
@@ -1151,9 +1136,6 @@ class StdGenerator(AstGenerator):
                 and gpar is not None
                 and (type(gpar.node).__name__, par.parent_attr) == ("Subscript", "slice")  # type: ignore[union-attr]
             )
-            or p_info == ("ExtSlice", "dims")
-            # On 3.8, ExtSlice.dims may contain Slice: e.g. a[:, :] parses as
-            # ExtSlice(dims=[Slice(), Slice()]).
         ):
             raise Invalid
         return None
@@ -1912,37 +1894,6 @@ class StdGenerator(AstGenerator):
         )
         p_info = (p_type, p_attr)
 
-        if hasattr(ast, "ExtSlice") and isinstance(node, ast.ExtSlice) and self.use():
-            # ExtSlice only round-trips when it has ≥2 dims AND at least one is a
-            # Slice.  ast.parse(ast.unparse(…)) otherwise returns a different node
-            # node kind:
-            #   ExtSlice([Index(e)])        → unparse "a[e]"     → parse Index(e)
-            #   ExtSlice([Slice(a,b)])      → unparse "a[a:b]"   → parse Slice(a,b)
-            #   ExtSlice([Index(x),Index(y)])→ unparse "a[x, y]" → parse Index(Tuple)
-            # Normalise to the canonical form so the generator never emits a tree
-            # that is_valid_python would reject for this reason, and the checker
-            # correctly marks such trees as invalid.
-            dims = node.dims  # type: ignore[attr-defined]
-            # A dim may be Index, Slice, or (illegally) a nested ExtSlice.
-            # Only consider dims that are all ast.Index as "collapsible"; any
-            # Slice or nested ExtSlice means we must keep the outer ExtSlice.
-            all_index = all(isinstance(d, ast.Index) for d in dims)
-            if len(dims) <= 1:
-                # 0 dims: keep as Index(Tuple([])) → a[()]
-                # 1 dim : unwrap the ExtSlice wrapper entirely
-                if len(dims) == 0:
-                    return ast.Index(value=ast.Tuple(elts=[], ctx=ast.Load()))  # type: ignore[attr-defined]
-                return dims[0]  # Slice(…) or Index(e)
-            if all_index:
-                # ≥2 all-Index dims: ast.parse("a[x, y]") → Index(Tuple([x, y]))
-                return ast.Index(  # type: ignore[attr-defined]
-                    value=ast.Tuple(
-                        elts=[d.value for d in dims],  # type: ignore[union-attr]
-                        ctx=ast.Load(),
-                    )
-                )
-            # ≥2 dims with at least one Slice (or nested ExtSlice): keep as-is.
-
         if isinstance(node, ast.ImportFrom):
             if _is_future_import(node):
                 header = p_info == ("Module", "body")
@@ -2596,8 +2547,6 @@ class StdGenerator(AstGenerator):
             return 1
         if node_type == "Match" and attr_name == "cases":
             return 1
-        if node_type == "ExtSlice" and attr_name == "dims":
-            return 2
         if node_type == "Set" and attr_name == "elts":
             # An empty set literal does not exist in Python syntax: {} parses as a
             # dict, so Set.elts must always have at least one element.
