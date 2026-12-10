@@ -10,6 +10,7 @@ from typing import ClassVar
 
 from . import _blocks
 from ._values import StringValues
+from ._values import EscapeFreeConstants
 from ._values import Values
 from ._scopes import CompilerOrderTransformer
 from ._scopes import defaults
@@ -508,6 +509,12 @@ class StdGenerator(AstGenerator):
                 forbidden_characters="{}" if _is_format_spec(text) else "",
                 allow_escapes=py312plus or context.fstring_value_depth == 0,
             )
+        if (
+            child.parent_signature() == ("Constant", "value")
+            and not py312plus
+            and context.fstring_value_depth > 0
+        ):
+            return EscapeFreeConstants(allow_newlines=context.fstring_value_depth == 1)
         return super().builtin_values(child, context)
 
     def generate_BuiltinNodeType(
@@ -2015,40 +2022,6 @@ class StdGenerator(AstGenerator):
                     # Keep an ordinary import when it cannot be a compiler
                     # directive. Replay applies the same repair in the checker.
                     node.module = "_future"
-
-        if isinstance(node, ast.Constant):
-            if (
-                not py312plus
-                and context.fstring_value_depth > 0
-                and isinstance(node.value, bytes)
-                and "\\" in repr(node.value)
-                and self.use()
-            ):
-                # On <3.12, backslashes are forbidden inside f-string expression
-                # parts ({...}).  ast.unparse renders bytes constants via repr(),
-                # which uses backslash escape sequences for non-printable or
-                # non-ASCII bytes (e.g. b'\x00' → b'\x00').  Such a constant
-                # inside a FormattedValue.value would produce e.g. f"{b'\x00'!s}"
-                # which is a SyntaxError on <3.12.  Replace with a safe bytes
-                # value whose repr() contains no backslash.
-                node.value = b" "
-
-            if (
-                not py312plus
-                and context.fstring_value_depth > 0
-                and isinstance(node.value, str)
-                and p_info not in (("JoinedStr", "values"), ("TemplateStr", "values"))
-                and "\\" in repr(node.value)
-                and self.use()
-            ):
-                # Same as the bytes case above, but for str constants.
-                # ast.unparse renders str constants via their repr, using
-                # backslash escape sequences for characters like \, \n, \t,
-                # \x00, etc. (e.g. '\\' → '\\\\', '\n' → '\\n').  A string
-                # constant with such a value inside a FormattedValue.value
-                # produces e.g. f"{'\\\\' !s}" which is a SyntaxError on <3.12.
-                # Replace with a safe string whose repr() contains no backslash.
-                node.value = " "
 
         if isinstance(node, ast.AsyncFunctionDef) and self.use():
             if any(

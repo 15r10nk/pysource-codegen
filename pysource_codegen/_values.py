@@ -43,3 +43,32 @@ class StringValues:
             and not any(c in value for c in self.forbidden_characters)
             and (self.allow_escapes or "\\" not in repr(value))
         )
+
+
+@dataclass(frozen=True)
+class EscapeFreeConstants:
+    """Expression constants whose repr needs no pre-PEP-701 f-string escape."""
+
+    # A single f-string can use triple quotes around a multiline literal.
+    # Nested f-strings already consume the remaining compatible quotes.
+    allow_newlines: bool = False
+
+    def generate(self, rand: Random) -> str | int | float | bytes | bool | None:
+        return rand.choice(
+            [
+                None,
+                b"some bytes",
+                "some text",
+                b"",
+                "\n" if self.allow_newlines else "",
+                rand.randint(0, 20),
+                rand.uniform(0, 20),
+                True,
+                False,
+            ]
+        )
+
+    def accepts(self, value: object) -> bool:
+        if self.allow_newlines and isinstance(value, str):
+            value = value.replace("\n", "")
+        return not isinstance(value, (str, bytes)) or "\\" not in repr(value)

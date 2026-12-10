@@ -126,6 +126,9 @@ leaf generator without running the consistency assertion. Shared node-choice
 rules exclude adjacent Constant text parts before placement. On parsers requiring
 a format-spec text tail, the penultimate slot is reserved for an expression so
 the final text slot cannot become impossible to fill.
+`EscapeFreeConstants` selects expression constants directly under the legacy
+pre-3.12 f-string escape policy; the checker applies the same value predicate.
+String and bytes constants are no longer replaced after placement.
 
 `Context.copy()` is a native shallow dictionary copy: scalar flags are local to
 the child, while mutable block budgets and keyword-name sets remain shared
