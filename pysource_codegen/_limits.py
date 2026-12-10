@@ -18,6 +18,20 @@ def has_template_not_equal_parser_bug() -> bool:
 template_not_equal_parser_bug = has_template_not_equal_parser_bug()
 
 
+def has_format_spec_trailing_empty_text() -> bool:
+    tree = ast.parse('f"{value:{width}}"', mode="eval")
+    assert isinstance(tree.body, ast.JoinedStr)
+    part = tree.body.values[0]
+    assert isinstance(part, ast.FormattedValue)
+    spec = part.format_spec
+    assert isinstance(spec, ast.JoinedStr)
+    last = spec.values[-1]
+    return isinstance(last, ast.Constant) and last.value == ""
+
+
+format_spec_trailing_empty_text = has_format_spec_trailing_empty_text()
+
+
 def _with_capacity(template: str, body: str = "pass", *, loops: bool = False) -> int:
     """Measure compiler capacity without executing the probe programs."""
     # Some early 3.12 compilers crash instead of rejecting an overflowing

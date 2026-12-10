@@ -146,6 +146,12 @@ deleting any elements. Nested sequences are independent; expression unpacking
 can still contain multiple starred elements. The checker uses the same rule
 while rebuilding the target tree.
 
+Format-spec limits count nested replacement fields, not literal/empty specs.
+Each nested f-string/template literal starts its own count. A runtime parser
+probe detects versions requiring trailing text after a format-spec replacement
+field, including an empty trailing Constant on early Python 3.12. Shared value
+and placement rules preserve this canonical parser shape.
+
 Try nodes generate `finalbody` before `handlers`. Shared list bounds require
 handlers when finally is empty and forbid `else` without handlers. A bare handler
 is allowed only at the last planned position; `except*` always requires a type.

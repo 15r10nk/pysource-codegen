@@ -17,6 +17,7 @@ from ._scopes import fix_comprehensions
 from ._scopes import visit_walrus_bindings
 from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
+from ._limits import format_spec_trailing_empty_text
 from ._limits import template_not_equal_parser_bug
 from ._utils import arguments
 from ._utils import interpolation_text_matches
@@ -43,6 +44,13 @@ py315plus = (3, 15) <= sys.version_info
 
 comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
 _type_parameter_nodes = ("TypeVar", "TypeVarTuple", "ParamSpec")
+
+
+def _is_format_spec(node: NodeRef) -> bool:
+    return node.parent is not None and node.parent_signature() in (
+        ("FormattedValue", "format_spec"),
+        ("Interpolation", "format_spec"),
+    )
 
 
 def _identifier_names(position: tuple[str, str], context: Context) -> set[str] | None:
@@ -370,6 +378,12 @@ class StdGenerator(AstGenerator):
         parent = child.parent.node
         position = child.parent_signature()
         if (
+            _is_format_spec(child)
+            and self.probability(child, "JoinedStr", context) == 0
+            and self.use()
+        ):
+            return (Placement.NONE,)
+        if (
             position[0] in _type_parameter_nodes
             and position[1] == "default_value"
             and self.use(context.type_parameters.default_seen)
@@ -478,13 +492,20 @@ class StdGenerator(AstGenerator):
             and constant.parent_attr == "values"
         ):
             text = constant.parent
-            in_format_spec = text.parent is not None and text.parent_signature() in (
-                ("FormattedValue", "format_spec"),
-                ("Interpolation", "format_spec"),
+            assert isinstance(text.node, JoinedStrOrTemplateStr)
+            index = constant.parent_attr_index
+            empty_tail = (
+                format_spec_trailing_empty_text
+                and _is_format_spec(text)
+                and index is not None
+                and text.field_length is not None
+                and index == text.field_length - 1
+                and index > 0
+                and isinstance(text.node.values[index - 1], ast.FormattedValue)
             )
             return StringValues(
-                nonempty=True,
-                forbidden_characters="{}" if in_format_spec else "",
+                nonempty=not empty_tail,
+                forbidden_characters="{}" if _is_format_spec(text) else "",
                 allow_escapes=py312plus or context.fstring_value_depth == 0,
             )
         return super().builtin_values(child, context)
@@ -794,6 +815,15 @@ class StdGenerator(AstGenerator):
             # TODO: doc says this should be valid, maybe a bug in the python doc
             # see https://github.com/python/cpython/issues/111257
             raise Invalid
+        if context.fstring_format_depth > f_string_format_limit:
+            raise Invalid("Format-spec replacement fields nested too deeply")
+        if (
+            format_spec_trailing_empty_text
+            and _is_format_spec(par)
+            and par.field_length is not None
+            and node.parent_attr_index == par.field_length - 1
+        ):
+            raise Invalid("This parser requires a trailing format-spec text part")
         return None
 
     def probability_try_GeneratorExp(
@@ -842,10 +872,7 @@ class StdGenerator(AstGenerator):
         p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
-        if (
-            context.fstring_format_depth > f_string_format_limit
-            or context.fstring_value_depth > f_string_expr_limit
-        ):
+        if context.fstring_value_depth > f_string_expr_limit:
             raise Invalid
         return None
 
@@ -1722,8 +1749,14 @@ class StdGenerator(AstGenerator):
         ):
             ctx.in_annotation_return_scope = False
 
-        # --- fstring_format_depth: count FormattedValue.format_spec ancestors ---
-        if (node_type, attr) == ("FormattedValue", "format_spec"):
+        # A new literal starts its own format-spec nesting count. Empty or
+        # literal-only specs remain valid at the replacement-field limit.
+        if node_type in ("JoinedStr", "TemplateStr") and not _is_format_spec(node):
+            ctx.fstring_format_depth = 0
+        if (node_type, attr) in (
+            ("FormattedValue", "format_spec"),
+            ("Interpolation", "format_spec"),
+        ):
             ctx.fstring_format_depth += 1
 
         # --- fstring_value_depth: count FormattedValue.value ancestors ---
@@ -2686,6 +2719,14 @@ class StdGenerator(AstGenerator):
         self, node: NodeRef, attr_name: str, context: Context | None
     ) -> tuple[int, int | None]:
         minimum, maximum = super().attr_length_bounds(node, attr_name, context)
+        if (
+            isinstance(node.node, ast.JoinedStr)
+            and attr_name == "values"
+            and _is_format_spec(node)
+            and context is not None
+            and context.fstring_format_depth > f_string_format_limit
+        ):
+            maximum = 1
         if type(node.node).__name__ in ("Try", "TryStar"):
             if attr_name == "handlers" and not getattr(node.node, "finalbody", ()):
                 minimum = max(minimum, 1)
