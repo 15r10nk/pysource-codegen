@@ -579,7 +579,8 @@ class AstGenerator:
         context: Context,
     ) -> None:
         allowed_types = self.allowed_child_types(parent_node, ast_type_name, context)
-        if stop and not self.inspect_all_alternatives:
+        inspect_all = self.inspect_all_alternatives
+        if stop and not inspect_all:
             for final in self.terminal_preferences:
                 if (
                     final in info.options
@@ -589,42 +590,36 @@ class AstGenerator:
                     self.generate_impl(place, parent_node, final, depth, context)
                     return
 
-        options_list = [
-            (option, self.probability(parent_node, option, context))
-            for option in info.options
-            if allowed_types is None or option in allowed_types
-        ]
-        if self.inspect_all_alternatives and allowed_types is not None:
-            # The probe can select a rejected type through the same use() hook.
-            weights = dict(options_list)
-            options_list = [(option, weights.get(option, 0)) for option in info.options]
+        options = []
+        weights = []
+        rejected = []
+        for option in info.options:
+            weight = 0.0
+            if allowed_types is None or option in allowed_types:
+                weight = self.probability(parent_node, option, context)
+            if weight > 0:
+                options.append(option)
+                weights.append(weight)
+            elif inspect_all:
+                rejected.append(option)
 
-        # check if an invalid can actually be valid (tests/find_valid_source.py)
-        invalid_option = [
-            option for (option, prop) in options_list if prop == 0 and not self.use()
-        ]
+        if rejected:
+            # The probe can select one rejected type through use().
+            skipped = [option for option in rejected if not self.use()]
+            assert len(skipped) <= 1, skipped
+            if skipped:
+                self.generate_impl(place, parent_node, skipped[0], depth, context)
+                return
 
-        assert len(invalid_option) in (0, 1), invalid_option
-
-        if len(invalid_option) == 1:
-            self.generate_impl(place, parent_node, invalid_option[0], depth, context)
-            return
-
-        options = dict(options_list)
+        if not options:
+            raise Invalid(f"No allowed alternatives for {ast_type_name}")
         if stop:
             for final in self.terminal_preferences:
-                if options.get(final, 0) != 0:
-                    options = {final: 1}
-                    break
-
-        if sum(options.values()) == 0:
-            raise Invalid(f"No allowed alternatives for {ast_type_name}")
-
-        non_zero = [opt for opt, p in options.items() if p != 0]
+                if final in options:
+                    self.generate_impl(place, parent_node, final, depth, context)
+                    return
         chosen = (
-            non_zero[0]
-            if len(non_zero) == 1
-            else self.rand.choices(*zip(*options.items()))[0]
+            options[0] if len(options) == 1 else self.rand.choices(options, weights)[0]
         )
 
         self.generate_impl(
