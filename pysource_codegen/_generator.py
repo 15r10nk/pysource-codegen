@@ -7,6 +7,7 @@ from dataclasses import field
 from dataclasses import replace
 from enum import auto
 from enum import Enum
+from functools import partial
 from typing import Callable
 from typing import Union
 
@@ -53,6 +54,15 @@ class FunctionState:
 
 
 @dataclass
+class DeferredScope:
+    """Bodies to generate once this lexical scope's bindings are known."""
+
+    bodies: list[Callable[[], None]] = field(default_factory=list)
+    has_pending_declarations: bool = False
+    visible: frozenset[str] = frozenset()
+
+
+@dataclass
 class Context:
     """Mutable scope-tracking context threaded through the generator.
 
@@ -61,6 +71,7 @@ class Context:
     stay shared to retain constraints between siblings; capture plans are immutable.
     """
 
+    scope: DeferredScope = field(default_factory=DeferredScope)
     function: FunctionState | None = None
     body_function: FunctionState | None = None
     blocks: BlockBudget = field(default_factory=BlockBudget)
@@ -414,8 +425,19 @@ class AstGenerator:
         assert result is not None
 
         self.fix(result, parent_node, context)
-        result = self.fix_result(result)
-        return result
+        return self.finish_generation(result, context)
+
+    def finish_generation(self, result: ast.AST, context: Context) -> ast.AST:
+        return self.fix_result(result)
+
+    def generate_field(
+        self,
+        node: NodeRef,
+        attr: str,
+        context: Context,
+        generate: Callable[[Context], None],
+    ) -> None:
+        generate(context)
 
     def attr_length_provider(
         self, parent_node: NodeRef, context: Context | None = None
@@ -503,7 +525,7 @@ class AstGenerator:
         attr_length = self.attr_length_provider(new_node, context)
         self.prepare_node(new_node, context, attr_length, stop)
 
-        for attr_name in self.attr_order(ast_type_name, list(info.fields.keys())):
+        def generate_field(attr_name: str, context: Context) -> None:
             node_type, quantity = info.fields[attr_name]
 
             if "*" in quantity:
@@ -567,6 +589,11 @@ class AstGenerator:
             else:
                 new_node.field_length = None
                 gen()
+
+        for attr in self.attr_order(ast_type_name, list(info.fields)):
+            self.generate_field(
+                new_node, attr, context, partial(generate_field, attr),
+            )
 
     def generate_UnionNodeType(
         self,

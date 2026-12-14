@@ -3,20 +3,18 @@ from __future__ import annotations
 import __future__
 import ast
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Callable
 from typing import ClassVar
 
 from . import _blocks
+from ._declarations import ScopeDeclarations
 from ._values import StringValues
 from ._values import EscapeFreeConstants
 from ._values import PatternValues
 from ._values import Values
 from ._scopes import annotation_scope
-from ._scopes import CompilerOrderTransformer
-from ._scopes import defaults
 from ._scopes import fix_comprehensions
-from ._scopes import visit_walrus_bindings
 from ._limits import compiler_profile
 from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
@@ -27,6 +25,7 @@ from ._utils import interpolation_text_matches
 from ._utils import unparse
 from pysource_codegen._generator import AstGenerator
 from pysource_codegen._generator import Context
+from pysource_codegen._generator import DeferredScope
 from pysource_codegen._generator import FunctionState
 from pysource_codegen._generator import GeneratedValue
 from pysource_codegen._generator import Invalid
@@ -1164,8 +1163,7 @@ class StdGenerator(AstGenerator):
         p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
-        # function statements
-        if not context.in_function_or_class:
+        if not context.in_function_or_class or self.use(not context.scope.visible):
             raise Invalid
         return None
 
@@ -2011,354 +2009,100 @@ class StdGenerator(AstGenerator):
         )
         self._add_match_used_names(context, child_context.match_used_names)
 
-    def fix_result(self, node: ast.AST) -> ast.AST:
-        node = fix_comprehensions(node, self.use, allow_target_reads=py312plus)
-        return self.fix_nonlocal(node)
+    replay_declaration_names = False
 
-    def fix_nonlocal(self, node: ast.AST) -> ast.AST:
-        future_annotations = (
-            py310plus
-            and isinstance(node, ast.Module)
-            and any(
-                isinstance(statement, ast.ImportFrom)
-                and _is_future_import(statement)
-                and any(alias.name == "annotations" for alias in statement.names)
-                for statement in node.body
-            )
+    def _choose_declaration_names(self, names: Sequence[str]) -> list[str]:
+        return self.rand.sample(names, self.rand.randint(1, min(len(names), 6)))
+
+    def generate_field(
+        self,
+        node: NodeRef,
+        attr: str,
+        context: Context,
+        generate: Callable[[Context], None],
+    ) -> None:
+        owner = node.node
+        if attr == "names" and isinstance(owner, (ast.Global, ast.Nonlocal)):
+            if not self.replay_declaration_names:
+                context.scope.has_pending_declarations = True
+                return
+        if attr == "body" and isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            enclosing = context.scope
+
+            def generate_body() -> None:
+                body_context = context.copy()
+                body_context.scope = DeferredScope(visible=enclosing.visible)
+                generate(body_context)
+                body = ast.Module(body=owner.body, type_ignores=[])
+                self._finish_scope(body, body_context, owner)
+
+            enclosing.bodies.append(generate_body)
+        else:
+            generate(context)
+
+    def finish_generation(self, result: ast.AST, context: Context) -> ast.AST:
+        return self._finish_scope(result, context)
+
+    def _finish_scope(
+        self,
+        tree: ast.AST,
+        context: Context,
+        owner: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | None = None,
+    ) -> ast.AST:
+        # Normalize comprehension bindings before exposing local names to children.
+        tree = fix_comprehensions(tree, self.use, allow_target_reads=py312plus)
+        inherited = context.scope
+        is_module_scope = owner is None
+        future_annotations = context.future_annotations
+        parameters = (
+            {arg.arg for arg in arguments(owner)}
+            if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef))
+            else set()
         )
-
-        class NonLocalFixer(CompilerOrderTransformer):
-            """
-            removes invalid Nonlocals from the class/function
-            """
-
-            def __init__(
-                self,
-                locals: Iterable[str],
-                nonlocals: Iterable[str],
-                globals: Iterable[str],
-                type_params: Iterable[str],
-                parent_globals: Iterable[str],
-                is_module_scope: bool = False,
-            ) -> None:
-                self.locals: set[str] = set(locals)
-                self.used_names: set[str] = set(locals)
-                self.type_params: set[str] = set(type_params)
-
-                # nonlocals from the parent scope
-                self.nonlocals: set[str] = set(nonlocals)
-                self.used_nonlocals: set[str] = set()
-
-                # globals from the global scope
-                self.globals: set[str] = set(globals)
-                self.used_globals: set[str] = set()
-                self.parent_globals = parent_globals
-                self.is_module_scope = is_module_scope
-
-            def name_assigned(self, name: str) -> None:
-                self.locals.add(name)
-                self.used_names.add(name)
-
-            def visit_Name(self, node: ast.Name) -> ast.AST | list[ast.AST] | None:
-                if isinstance(node.ctx, (ast.Store, ast.Del)):
-                    self.name_assigned(node.id)
-                else:
-                    self.used_names.add(node.id)
-                return node
-
-            if sys.version_info >= (3, 10):
-
-                def visit_MatchAs(
-                    self, node: ast.MatchAs
-                ) -> ast.AST | list[ast.AST] | None:
-                    if node.pattern:
-                        self.visit(node.pattern)
-                    if node.name is not None:
-                        self.name_assigned(node.name)
-                    return node
-
-            def search_walrus(self, node: ast.AST) -> None:
-                # Comprehension walruses mark module names global, without
-                # preventing a subsequent global declaration there.
-                if self.is_module_scope:
-                    return
-                visit_walrus_bindings(node, self.visit)
-
-            def visit_comprehension_body(self, node):
-                self.search_walrus(node)
-                return node
-
-            def visit_lambda_body(self, node: ast.Lambda):
-                return node
-
-            def visit_Nonlocal(
-                self, node: ast.Nonlocal
-            ) -> ast.AST | list[ast.AST] | None:
-                # TODO: research __class__ seems to be defined in the class scope
-                # but it is also not
-                # class A:
-                #     print(locals()) # no __class__
-                #     def f():
-                #         nonlocal __class__ # is A
-                node.names = [
-                    name
-                    for name in node.names
-                    if name not in self.locals
-                    and name in self.nonlocals
-                    and name not in self.used_names
-                    and name not in self.type_params
-                    and name not in self.parent_globals
-                    and name not in self.used_globals
-                    or name in ("__class__",)
-                ]
-                self.used_nonlocals |= set(node.names)
-
-                if not node.names:
-                    return ast.Pass()
-
-                return node
-
-            def visit_Global(self, node: ast.Global) -> ast.AST | list[ast.AST] | None:
-                node.names = [
-                    name
-                    for name in node.names
-                    if name not in self.locals
-                    and name not in self.used_names
-                    and name not in self.used_nonlocals
-                ]
-                self.used_globals |= set(node.names)
-
-                if not node.names:
-                    return ast.Pass()
-
-                return node
-
-            def visit_AnnAssign(
-                self, node: ast.AnnAssign
-            ) -> ast.AST | list[ast.AST] | None:
+        type_params = frozenset(param.name for param in getattr(owner, "type_params", ()))
+        # The compiler disallows function/class annotations of declared names
+        # even when the annotation occurs after the declaration.
+        annotated_names: set[str] = set()
+        if owner is not None and inherited.has_pending_declarations:
+            pending = [tree]
+            while pending:
+                current = pending.pop()
+                if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
                 if (
-                    not self.is_module_scope
-                    and isinstance(node.target, ast.Name)
-                    and (
-                        node.target.id in self.used_globals
-                        or node.target.id in self.used_nonlocals
-                    )
+                    isinstance(current, ast.AnnAssign)
+                    and current.simple
+                    and isinstance(current.target, ast.Name)
                 ):
-                    if node.value:
-                        return self.generic_visit(
-                            ast.Assign(
-                                targets=[node.target],
-                                value=node.value,
-                                type_comment=None,
-                            )
-                        )
-                    else:
-                        return ast.Pass()
-                if py314plus or future_annotations:
-                    # Lazy and postponed annotations do not evaluate reads in
-                    # the enclosing scope. Names referenced only there are NOT
-                    # "used" in the enclosing scope and therefore must not
-                    # prevent a subsequent `global`/`nonlocal` declaration for
-                    # the same name. CPython still propagates comprehension
-                    # walrus bindings into the enclosing function scope.
-                    self.search_walrus(node.annotation)
-                    self.visit(node.target)
-                    if node.value is not None:
-                        self.visit(node.value)
-                    return node
-                return self.generic_visit(node)
+                    annotated_names.add(current.target.id)
+                pending.extend(ast.iter_child_nodes(current))
 
-            def visit_FunctionDef(
-                self, node: ast.FunctionDef | ast.AsyncFunctionDef
-            ) -> ast.AST | list[ast.AST] | None:
-                if node.name is not None:
-                    self.name_assigned(node.name)
+        declarations = ScopeDeclarations(
+            parameters=parameters,
+            visible=inherited.visible,
+            type_parameters=type_params,
+            annotated_names=annotated_names,
+            is_module_scope=is_module_scope,
+            future_annotations=future_annotations,
+            choose_names=self._choose_declaration_names,
+        )
+        tree = declarations.visit(tree)
+        if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            inherited.visible = (
+                (inherited.visible - type_params) | declarations.locals
+            ) - declarations.used_globals
+        elif isinstance(owner, ast.ClassDef):
+            inherited.visible = (inherited.visible - type_params) | {"__class__"}
 
-                all_nodes: list[ast.expr | None] = [
-                    *defaults(node.args),
-                    *node.decorator_list,
-                ]
-                annotations = [
-                    node.returns,
-                    *[arg.annotation for arg in arguments(node)],
-                ]
-                if py314plus or future_annotations:
-                    # Ignore lazy annotation reads, but mirror CPython's
-                    # escaping comprehension-walrus bindings.
-                    for annotation in annotations:
-                        if annotation is not None:
-                            self.search_walrus(annotation)
-                else:
-                    all_nodes.extend(annotations)
-
-                for default in all_nodes:
-                    if default is not None:
-                        self.visit(default)
-
-                return node
-
-            visit_AsyncFunctionDef = visit_FunctionDef
-
-            def visit_ClassDef(
-                self, node: ast.ClassDef
-            ) -> ast.AST | list[ast.AST] | None:
-                for expr in [
-                    *[k.value for k in node.keywords],
-                    *node.bases,
-                    *node.decorator_list,
-                ]:
-                    if expr is not None:
-                        self.visit(expr)
-
-                self.name_assigned(node.name)
-
-                return node
-
-            if sys.version_info >= (3, 12):
-
-                def visit_TypeAlias(  # type: ignore[name-defined]
-                    self, node: ast.TypeAlias
-                ) -> ast.AST | list[ast.AST] | None:
-                    self.visit(node.name)
-                    return node
-
-            # pattern matching
-            if sys.version_info >= (3, 10):
-
-                def visit_MatchMapping(
-                    self, node: ast.MatchMapping
-                ) -> ast.AST | list[ast.AST] | None:
-                    if node.rest is not None:
-                        self.name_assigned(node.rest)
-                    return self.generic_visit(node)
-
-            if sys.version_info >= (3, 10):
-
-                def visit_MatchStar(self, node: ast.MatchStar):
-                    if node.name:
-                        self.name_assigned(node.name)
-                    return self.generic_visit(node)
-
-            def visit_ExceptHandler(
-                self, handler: ast.ExceptHandler
-            ) -> ast.AST | list[ast.AST] | None:
-                if handler.name:
-                    self.name_assigned(handler.name)
-                return self.generic_visit(handler)
-
-            if sys.version_info < (3, 13):
-
-                try_attrs = ("body", "orelse", "handlers", "finalbody")
-
-                def visit_Try(self, node: ast.Try) -> ast.AST | list[ast.AST] | None:
-                    # work around for https://github.com/python/cpython/issues/111123
-                    args = {
-                        k: [self.visit(x) for x in getattr(node, k)]
-                        for k in self.try_attrs
-                    }
-
-                    assert set(self.try_attrs) == set(ast.Try._fields)
-
-                    return ast.Try(**args)  # type: ignore
-
-                if sys.version_info >= (3, 11):
-
-                    def visit_TryStar(
-                        self, node: ast.TryStar
-                    ) -> ast.AST | list[ast.AST] | None:
-                        # work around for https://github.com/python/cpython/issues/111123
-                        args = {
-                            k: [self.visit(x) for x in getattr(node, k)]
-                            for k in self.try_attrs
-                        }
-
-                        assert set(self.try_attrs) == set(ast.TryStar._fields)
-
-                        return ast.TryStar(**args)  # type: ignore
-
-        class FunctionTransformer(ast.NodeTransformer):
-            """
-            - transformes a class/function
-            """
-
-            def __init__(
-                self,
-                nonlocals: Iterable[str],
-                globals: Iterable[str],
-                type_params: Iterable[str],
-                parent_globals: Iterable[str],
-            ) -> None:
-                self.nonlocals = set(nonlocals)
-                self.globals = set(globals)
-                self.type_params = type_params
-                self.parent_globals = parent_globals
-
-            def visit_FunctionDef(
-                self, node: ast.FunctionDef
-            ) -> ast.AST | list[ast.AST] | None:
-                return self.handle_function(node)
-
-            def visit_AsyncFunctionDef(
-                self, node: ast.AsyncFunctionDef
-            ) -> ast.AST | list[ast.AST] | None:
-                return self.handle_function(node)
-
-            def visit_Lambda(self, node: ast.Lambda) -> ast.AST | list[ast.AST] | None:
-                # there are no globals/nonlocals/functiondefs in lambdas
-                return node
-
-            def visit_ClassDef(
-                self, node: ast.ClassDef
-            ) -> ast.AST | list[ast.AST] | None:
-                type_params = set(self.type_params)
-                if sys.version_info >= (3, 12):
-                    type_params |= {typ.name for typ in node.type_params}  # type: ignore
-
-                fixer = NonLocalFixer(
-                    [], self.nonlocals, self.globals, type_params, self.parent_globals
-                )
-                node.body = [fixer.visit(stmt) for stmt in node.body]
-
-                ft = FunctionTransformer(
-                    self.nonlocals, self.globals, type_params, self.parent_globals
-                )
-                node.body = [ft.visit(stmt) for stmt in node.body]
-
-                return node
-
-            def handle_function(
-                self, node: ast.FunctionDef | ast.AsyncFunctionDef
-            ) -> ast.AST | list[ast.AST] | None:
-                names = {arg.arg for arg in arguments(node)}
-
-                type_params = set(self.type_params)
-                if sys.version_info >= (3, 12):
-                    type_params |= {typ.name for typ in node.type_params}  # type: ignore
-
-                fixer = NonLocalFixer(
-                    names,
-                    self.nonlocals,
-                    self.globals,
-                    type_params,
-                    self.parent_globals,
-                )
-                node.body = [fixer.visit(stmt) for stmt in node.body]
-
-                ft = FunctionTransformer(
-                    fixer.locals | self.nonlocals,
-                    self.globals,
-                    type_params,
-                    fixer.used_globals,
-                )
-                node.body = [ft.visit(stmt) for stmt in node.body]
-
-                return node
-
-        fixer = NonLocalFixer([], [], [], [], [], is_module_scope=True)
-        node = fixer.visit(node)
-
-        node = FunctionTransformer([], [], [], []).visit(node)
-        return node
+        # Each callback owns a new scope. Deeper bodies only start after the
+        # callback has finished its own statements and resolved declarations.
+        if owner is not None:
+            assert isinstance(tree, ast.Module)
+            owner.body = tree.body
+        for generate_body in inherited.bodies:
+            generate_body()
+        inherited.bodies.clear()
+        return tree
 
     def attr_length_provider(
         self, parent_node: NodeRef, context: Context | None = None

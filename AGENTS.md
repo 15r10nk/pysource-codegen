@@ -26,6 +26,7 @@ pysource_codegen/         # Main package
   _checker.py             # AstChecker: deterministic replaying checker (used by is_valid_ast)
   _values.py              # Values protocol and context-free StringValues domains
   _scopes.py              # Shared compiler-order traversal, annotation boundaries and walrus state
+  _declarations.py        # Global/nonlocal resolution at lexical scope completion
   _limits.py              # Runtime detection of f-string nesting limits
   _utils.py               # Helpers: ast_dump, unparse, equal_ast, walk_*, arguments …
   static_type_info.py     # Hand-written AST schema (NodeType / UnionNodeType / BuiltinNodeType)
@@ -94,8 +95,8 @@ Abstract base class for generation.  Subclasses override hooks:
 |--------|---------|
 | `probability_try(node, parents, child_name)` | Return weight for `child_name` at this position, or `raise Invalid` to forbid it |
 | `probability(node, parents, child_name)` | Wraps `probability_try`, converts `Invalid` → 0 |
-| `fix(node, parent, parents)` | Post-process a node after all children are placed |
-| `fix_result(tree)` | Post-process the fully assembled tree |
+| `generate_field(node, attr, context, generate)` | Decide when to generate a field |
+| `finish_generation(tree, context)` | Complete the outer scope and drain deferred bodies |
 | `same_length()` | Declare which attribute pairs must have the same list length (e.g. `Compare.ops` / `Compare.comparators`) |
 | `min_attr_length(type_name, attr_name)` | Minimum list length for an attribute |
 | `none_allowed(parent, parents)` | Whether a `?`-quantity field may be `None` here |
@@ -185,9 +186,14 @@ When compiler limits rule out handlers, ordinary try nodes must select finally.
 `CompilerOrderTransformer` centralizes expression-scope traversal. Lambda defaults
 and the first comprehension iterable are visited outside their body scope;
 targets, filters and results follow compiler order (dict value before key).
-Comprehension walrus repairs run once in `fix_result`, with one state per active
-scope, instead of rescanning every nested subtree from each enclosing node.
-Scope-name collection and nonlocal analysis reuse this walk. Annotation
+Function and class bodies are queued on the enclosing lexical scope. Once that
+scope is complete, declaration resolution exposes its visible bindings and starts
+the queued bodies. Global and nonlocal names are selected there, or validated
+there on replay. Comprehension walrus normalization still runs before resolving
+the declarations of each scope, so their bindings are consistent.
+Function bodies share one FunctionState across shallow context copies. The return
+choice is recorded before its expression, and yield/await choices use the same
+state to exclude invalid asynchronous generator returns. Annotation
 restrictions are selected before generating children: generic function
 annotations and generic class bases/keywords enter a type scope. Nested lambda
 bodies reset it, while comprehension walruses retain the enclosing type-scope
@@ -205,9 +211,8 @@ The production subclass.  Contains all the rules that make the generated code co
 - `probability_try` — encodes ~500 lines of AST grammar constraints (scope, f-strings, delete targets, comprehension restrictions, match statements, …).
 - `allowed_placements`, `builtin_choices`, `probability_try` — select and check
   local field constraints, including expression contexts and conversion flags.
-- `fix` — remaining async-generator return-value repair, pending deferred decisions.
-- `fix_result` — remaining scope-wide repairs (comprehension walruses, implicit
-  async-generator returns, and global/nonlocal declarations).
+- `_finish_scope` — completes declarations and drains deferred bodies. The
+  comprehension walrus normalizer still runs at this boundary.
 - `same_length` — enforces same-length pairs for `Compare`, `Dict`, `MatchClass`, `MatchMapping`, `arguments`.
 
 ### `AstChecker`  (`_checker.py`)
@@ -289,7 +294,8 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
    those same rules. Prefer these over adding post-placement repairs to `fix`.
    Remaining repairs receive the node and its parent context.
 
-3. **Whole-tree fixes** go in `StdGenerator.fix_result`.
+3. **Lexical-scope completion** runs in `StdGenerator._finish_scope`. Keep local
+   constraints in the shared field and node rules.
 
 4. **List-length constraints** go in `StdGenerator.same_length` (and in `AstChecker.attr_length_provider` which reads them automatically).
 
