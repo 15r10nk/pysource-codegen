@@ -77,6 +77,7 @@ Key methods:
 - `parent_signature()` — the parent node's type name and the field containing this child.
 - `value_in(tree)` — reads the value at the same path in another tree (used by `AstChecker`).
 - `unknown_attr(attr, index=None)` — create a child ref whose node is not yet known (used during generation before the child is placed).
+- `place(value)` — store the selected value at the reference's position and keep it available for child generation or field validation.
 - `new_child(value, attr, index=None)` — create a child ref after placement.
 
 During list generation, `field_length` records the selected length on the parent
@@ -103,7 +104,7 @@ Abstract base class for generation.  Subclasses override hooks:
 | `prepare_node(node, context, attr_length, stop)` | Plan capture-bearing child slots using the chosen list lengths |
 | `context_after(context, child_context, node, attr, index, value)` | Check completed fields and advance shared state without repairing the field |
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
-| `_should_place_none(child_node_ref, quantity, parent_node, parents)` | Whether to place `None` for an optional field (overridden in `AstChecker`) |
+| `_should_place_none(child_node_ref, quantity, context)` | Whether to place `None` for an optional field (overridden in `AstChecker`) |
 | `attr_length_provider(parent_node)` | Returns a closure `(attr_name, stop) → int` for list lengths |
 
 Generation dispatches to:

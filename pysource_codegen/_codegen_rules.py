@@ -627,18 +627,17 @@ class StdGenerator(AstGenerator):
 
     def generate_BuiltinNodeType(
         self,
-        place,
-        parent_node,
+        child,
         info,
         ast_type_name: str,
         depth: int,
         stop: bool,
         context: Context,
     ) -> None:
-        position = parent_node.parent_signature()
+        position = child.parent_signature()
         if position == ("Interpolation", "str") and self.use():
             # Derive expression text when unparsing, including after scope changes.
-            place(None)
+            child.place(None)
             return
         used_names = _identifier_names(position, context)
         if used_names is not None and self.use():
@@ -649,11 +648,11 @@ class StdGenerator(AstGenerator):
                 for i in range(len(used_names) + 6)
                 if f"name_{i}" not in used_names
             ]
-            place(self.rand.choice(identifier_candidates))
+            child.place(self.rand.choice(identifier_candidates))
             return
         if position == ("ImportFrom", "level"):
-            assert parent_node.parent is not None
-            node = parent_node.parent.node
+            assert child.parent is not None
+            node = child.parent.node
             assert isinstance(node, ast.ImportFrom)
             levels = tuple(range(6))
             allowed = tuple(
@@ -661,21 +660,15 @@ class StdGenerator(AstGenerator):
             )
             if self.use(len(allowed) != len(levels)):
                 levels = allowed
-            place(self.rand.choice(levels))
+            child.place(self.rand.choice(levels))
             return
-        if (
-            info.kind == "identifier"
-            and parent_node is not None
-            and self._is_match_binding_identifier(parent_node)
-        ):
+        if info.kind == "identifier" and self._is_match_binding_identifier(child):
             remaining = self._remaining_pattern_names(context)
             if remaining:
-                place(sorted(remaining)[0])
+                child.place(sorted(remaining)[0])
                 return
             raise Invalid
-        super().generate_BuiltinNodeType(
-            place, parent_node, info, ast_type_name, depth, stop, context
-        )
+        super().generate_BuiltinNodeType(child, info, ast_type_name, depth, stop, context)
 
     def choose_child_type(
         self,

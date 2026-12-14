@@ -207,7 +207,7 @@ class NodeRef:
     parent: NodeRef | None = None
     parent_attr: str = ""
     parent_attr_index: int | None = None
-    node: ast.AST | None = None
+    node: GeneratedValue = None
     # Selected length of the list field whose children are being generated.
     field_length: int | None = None
 
@@ -228,6 +228,16 @@ class NodeRef:
 
     def new_child(self, value, attr_name, index=None) -> NodeRef:
         return NodeRef(self, attr_name, index, value)
+
+    def place(self, value: GeneratedValue) -> None:
+        """Store a value at this reference before generating its children."""
+        if self.parent is not None:
+            owner = self.parent.node
+            if self.parent_attr_index is None:
+                setattr(owner, self.parent_attr, value)
+            else:
+                getattr(owner, self.parent_attr).append(value)
+        self.node = value
 
     def value_in(self, tree: ast.AST) -> GeneratedValue:
         """Read the value at this reference's path in another tree."""
@@ -355,20 +365,11 @@ class AstGenerator:
         return field_names
 
     def generate(self, ast_type_name: str, depth: int = 0) -> ast.AST:
-        result = None
+        root = NodeRef()
         context = Context()
-
-        def place(node):
-            nonlocal result
-            result = node
-            return NodeRef(None, "", None, node)
-
-        parent_node = NodeRef(None, "", None, None)
-
-        self.generate_impl(place, parent_node, ast_type_name, depth, context)
-
-        assert result is not None
-
+        self.generate_impl(root, ast_type_name, depth, context)
+        result = root.node
+        assert isinstance(result, ast.AST)
         return self.finish_generation(result, context)
 
     def finish_generation(self, result: ast.AST, context: Context) -> ast.AST:
@@ -452,7 +453,6 @@ class AstGenerator:
         self,
         child_parent_node: NodeRef,
         quantity: str,
-        new_node: NodeRef,
         context: Context | None = None,
     ) -> bool:
         placements = self.allowed_placements(child_parent_node, quantity, context)
@@ -462,8 +462,7 @@ class AstGenerator:
 
     def generate_NodeType(
         self,
-        place: Callable[[GeneratedValue], NodeRef],
-        parent_node: NodeRef,
+        node: NodeRef,
         info: NodeType,
         ast_type_name: str,
         depth: int,
@@ -471,66 +470,39 @@ class AstGenerator:
         context: Context,
     ) -> None:
         new_result = info.ast_type.__new__(info.ast_type)
-        new_node = place(new_result)
+        node.place(new_result)
 
-        attr_length = self.attr_length_provider(new_node, context)
-        self.prepare_node(new_node, context, attr_length, stop)
+        attr_length = self.attr_length_provider(node, context)
+        self.prepare_node(node, context, attr_length, stop)
 
         def generate_field(attr_name: str, context: Context) -> None:
             node_type, quantity = info.fields[attr_name]
 
+            def generate_child(index: int | None) -> None:
+                child = node.unknown_attr(attr_name, index)
+                child_context = self.context_before(context, node, attr_name, index)
+                if self._should_place_none(child, quantity, child_context):
+                    child.place(None)
+                else:
+                    self.child_selected(child, child_context)
+                    self.generate_impl(child, node_type, depth, child_context)
+                self.context_after(
+                    context, child_context, node, attr_name, index, child.node
+                )
+
             if "*" in quantity:
                 setattr(new_result, attr_name, [])
-
-                def child_place(node):
-                    lst = getattr(new_result, attr_name)
-                    lst.append(node)
-                    return NodeRef(new_node, attr_name, len(lst) - 1, node)
-
-            else:
-
-                def child_place(node):
-                    setattr(new_result, attr_name, node)
-                    return NodeRef(new_node, attr_name, None, node)
-
-            def gen():
-                if "*" in quantity:
-                    current_idx = len(getattr(new_result, attr_name))
-                    child_parent_node = new_node.unknown_attr(attr_name, current_idx)
-                else:
-                    current_idx = None
-                    child_parent_node = new_node.unknown_attr(attr_name)
-                child_context = self.context_before(
-                    context, new_node, attr_name, current_idx
-                )
-                if self._should_place_none(
-                    child_parent_node, quantity, new_node, child_context
-                ):
-                    child_place(None)
-                else:
-                    self.child_selected(child_parent_node, child_context)
-                    self.generate_impl(
-                        child_place, child_parent_node, node_type, depth, child_context
-                    )
-                value = getattr(new_result, attr_name)
-                if current_idx is not None:
-                    value = value[current_idx]
-                self.context_after(
-                    context, child_context, new_node, attr_name, current_idx, value
-                )
-
-            if "*" in quantity:
                 length = attr_length(attr_name, stop)
-                new_node.field_length = length
-                for _ in range(length):
-                    gen()
+                node.field_length = length
+                for index in range(length):
+                    generate_child(index)
             else:
-                new_node.field_length = None
-                gen()
+                node.field_length = None
+                generate_child(None)
 
         for attr in self.attr_order(ast_type_name, list(info.fields)):
             self.generate_field(
-                new_node, attr, context, partial(generate_field, attr),
+                node, attr, context, partial(generate_field, attr),
             )
 
     def allowed_child_types(
@@ -550,16 +522,15 @@ class AstGenerator:
 
     def generate_UnionNodeType(
         self,
-        place: Callable[[GeneratedValue], NodeRef],
-        parent_node: NodeRef,
+        child: NodeRef,
         info: UnionNodeType,
         ast_type_name: str,
         depth: int,
         stop: bool,
         context: Context,
     ) -> None:
-        chosen = self.choose_child_type(parent_node, info, ast_type_name, stop, context)
-        self.generate_impl(place, parent_node, chosen, depth, context)
+        chosen = self.choose_child_type(child, info, ast_type_name, stop, context)
+        self.generate_impl(child, chosen, depth, context)
 
     def choose_child_type(
         self,
@@ -625,8 +596,7 @@ class AstGenerator:
 
     def generate_BuiltinNodeType(
         self,
-        place: Callable[[GeneratedValue], NodeRef],
-        parent_node: NodeRef | None,
+        child: NodeRef,
         info: BuiltinNodeType,
         ast_type_name: str,
         depth: int,
@@ -634,16 +604,16 @@ class AstGenerator:
         context: Context,
     ) -> None:
 
-        choices = self.builtin_choices(parent_node, context) if parent_node else None
+        choices = self.builtin_choices(child, context)
         if choices is not None and self.use():
-            place(choices[0] if len(choices) == 1 else self.rand.choice(choices))
+            child.place(choices[0] if len(choices) == 1 else self.rand.choice(choices))
             return
 
-        values = self.builtin_values(parent_node, context) if parent_node else None
+        values = self.builtin_values(child, context)
         if values is not None and self.use():
             value = values.generate(self.rand)
             assert values.accepts(value), "Value generator violated its own constraints"
-            place(value)
+            child.place(value)
             return
 
         result: str | int | float | bytes | bool | None
@@ -678,12 +648,11 @@ class AstGenerator:
         else:
             assert False, "unknown kind: " + info.kind
 
-        place(result)
+        child.place(result)
 
     def generate_impl(
         self,
-        place: Callable[[GeneratedValue], NodeRef],
-        parent_node: NodeRef,
+        child: NodeRef,
         ast_type_name: str,
         depth: int,
         context: Context,
@@ -696,5 +665,5 @@ class AstGenerator:
         info = get_info(ast_type_name)
 
         getattr(self, f"generate_{type(info).__name__}")(
-            place, parent_node, info, ast_type_name, depth, stop, context
+            child, info, ast_type_name, depth, stop, context
         )

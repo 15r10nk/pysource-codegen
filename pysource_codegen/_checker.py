@@ -76,7 +76,7 @@ class AstChecker(StdGenerator):
 
         return attr_length
 
-    def _should_place_none(self, child_parent_node, quantity, new_node, context=None):
+    def _should_place_none(self, child_parent_node, quantity, context=None):
         if "?" not in quantity:
             return False
         target_is_none = child_parent_node.value_in(self.target) is None
@@ -88,9 +88,9 @@ class AstChecker(StdGenerator):
         return target_is_none
 
     def generate_BuiltinNodeType(
-        self, place, parent_node, info, ast_type_name, depth, stop, context
+        self, child, info, ast_type_name, depth, stop, context
     ):
-        target_value = parent_node.value_in(self.target)
+        target_value = child.value_in(self.target)
         # Optional None values are handled by _should_place_none before replay.
         # A constant may itself be None; the other builtin kinds require values.
         if (
@@ -98,10 +98,10 @@ class AstChecker(StdGenerator):
             and not isinstance(target_value, str)
         ) or (info.kind == "int" and not isinstance(target_value, int)):
             raise _InvalidTree()
-        choices = self.builtin_choices(parent_node, context)
+        choices = self.builtin_choices(child, context)
         if choices is not None and target_value not in choices:
             raise _InvalidTree()
-        values = self.builtin_values(parent_node, context)
+        values = self.builtin_values(child, context)
         if values is not None and not values.accepts(target_value):
             raise _InvalidTree()
-        place(target_value)
+        child.place(target_value)
