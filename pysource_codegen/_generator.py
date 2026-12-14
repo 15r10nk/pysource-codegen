@@ -8,6 +8,7 @@ from dataclasses import replace
 from enum import auto
 from enum import Enum
 from functools import partial
+from math import log1p
 from typing import Callable
 from typing import Union
 
@@ -418,9 +419,6 @@ class AstGenerator:
         depth = parent_node.depth()
 
         def attr_length(attr_name, stop):
-            if ast_type_name == "Module":
-                return 20
-
             same_length = self.same_length()
 
             if ast_type_name in same_length:
@@ -428,21 +426,31 @@ class AstGenerator:
                 if attr_name in attrs[1:]:
                     return attr_length(attrs[0], stop)
 
-            if ast_type_name == "arguments" and attr_name == "defaults":
-                # Positional parameters are generated before their defaults.
-                min, max = self.attr_length_bounds(parent_node, attr_name, context)
-                assert max is not None
-                ranges[attr_name] = self.rand.randint(min, max)
-
-            elif attr_name not in ranges:
-                min, upper = self.attr_length_bounds(parent_node, attr_name, context)
-                max = min if stop else min + 1 if depth > 10 else min + 5
-                if upper is not None and max > upper:
-                    max = upper
-                if max < min:
+            if attr_name not in ranges:
+                minimum, maximum = self.attr_length_bounds(
+                    parent_node, attr_name, context
+                )
+                if maximum is not None and maximum < minimum:
                     raise Invalid("No allowed list length")
-                ranges[attr_name] = self.rand.randint(min, max)
-                return ranges[attr_name]
+
+                if ast_type_name == "arguments" and attr_name == "defaults":
+                    # Keep every number of trailing positional defaults equally likely.
+                    assert maximum is not None
+                    length = self.rand.randint(minimum, maximum)
+                elif stop or maximum == minimum:
+                    length = minimum
+                else:
+                    stop_probability = min(0.30 + 0.03 * depth, 0.60)
+                    if ast_type_name == "Module" and attr_name == "body":
+                        # The module still has 20 statements on average.
+                        stop_probability = 1 / 21
+                    # Draw the number of additions before the first stop.
+                    extra = int(log1p(-self.rand.random()) / log1p(-stop_probability))
+                    length = minimum + extra
+                    if maximum is not None:
+                        length = min(length, maximum)
+
+                ranges[attr_name] = length
 
             return ranges[attr_name]
 
