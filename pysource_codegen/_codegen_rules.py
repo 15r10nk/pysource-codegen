@@ -23,6 +23,7 @@ from ._limits import template_not_equal_parser_bug
 from ._utils import arguments
 from ._utils import interpolation_text_matches
 from ._utils import unparse
+from .types import UnionNodeType
 from pysource_codegen._generator import AstGenerator
 from pysource_codegen._generator import Context
 from pysource_codegen._generator import DeferredScope
@@ -674,6 +675,28 @@ class StdGenerator(AstGenerator):
                 return
             raise Invalid
         super().generate_BuiltinNodeType(
+            place, parent_node, info, ast_type_name, depth, stop, context
+        )
+
+    def generate_UnionNodeType(
+        self,
+        place: Callable[[GeneratedValue], NodeRef],
+        parent_node: NodeRef,
+        info: UnionNodeType,
+        ast_type_name: str,
+        depth: int,
+        stop: bool,
+        context: Context,
+    ) -> None:
+        if ast_type_name == "expr_context" and not self.inspect_all_alternatives:
+            allowed_types = self.allowed_child_types(parent_node, ast_type_name, context)
+            if allowed_types is not None and len(allowed_types) == 1:
+                (chosen,) = allowed_types
+                if chosen in info.options:
+                    self.generate_impl(place, parent_node, chosen, depth, context)
+                    return
+
+        super().generate_UnionNodeType(
             place, parent_node, info, ast_type_name, depth, stop, context
         )
 
