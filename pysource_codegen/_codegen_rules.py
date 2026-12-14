@@ -12,10 +12,12 @@ from ._values import StringValues
 from ._values import EscapeFreeConstants
 from ._values import PatternValues
 from ._values import Values
+from ._scopes import annotation_scope
 from ._scopes import CompilerOrderTransformer
 from ._scopes import defaults
 from ._scopes import fix_comprehensions
 from ._scopes import visit_walrus_bindings
+from ._limits import compiler_profile
 from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
 from ._limits import format_spec_trailing_empty_text
@@ -23,10 +25,9 @@ from ._limits import template_not_equal_parser_bug
 from ._utils import arguments
 from ._utils import interpolation_text_matches
 from ._utils import unparse
-from ._utils import walk_function_nodes
-from ._utils import walk_until
 from pysource_codegen._generator import AstGenerator
 from pysource_codegen._generator import Context
+from pysource_codegen._generator import FunctionState
 from pysource_codegen._generator import GeneratedValue
 from pysource_codegen._generator import Invalid
 from pysource_codegen._generator import NodeRef
@@ -298,6 +299,39 @@ class StdGenerator(AstGenerator):
             and node.parent_attr_index < context.match_or_pattern_count - 1
         )
 
+    def _annotation_suspends_function(self, context: Context) -> bool:
+        return (
+            not py314plus
+            and (py311plus or not context.in_comprehension_scope)
+            and (
+                context.in_ann_assign_annotation
+                or context.in_comprehension_in_ann_assign_annotation
+            )
+        )
+
+    def _suspension_allowed(self, node_type: str, context: Context) -> bool:
+        state = context.function
+        if state is None or not state.has_value_return:
+            return True
+        if node_type in ("Yield", "YieldFrom"):
+            return not self.use(state.is_async or state.has_annotation_await)
+        return not self.use(
+            not state.is_async and state.has_yield
+            and self._annotation_suspends_function(context)
+        )
+
+    def _record_suspension(self, node_type: str, context: Context) -> None:
+        state = context.function
+        if state is not None:
+            if node_type in ("Yield", "YieldFrom"):
+                state.has_yield = True
+            elif not state.is_async and self._annotation_suspends_function(context):
+                state.has_annotation_await = True
+
+    def child_selected(self, child: NodeRef, context: Context) -> None:
+        if child.parent_signature() == ("Return", "value") and context.function is not None:
+            context.function.has_value_return = True
+
     def prepare_node(
         self,
         node: NodeRef,
@@ -305,6 +339,11 @@ class StdGenerator(AstGenerator):
         attr_length: Callable[[str, bool], int],
         stop: bool,
     ) -> None:
+        node_type = type(node.node).__name__
+        if node_type in ("FunctionDef", "AsyncFunctionDef"):
+            context.body_function = FunctionState(is_async=node_type == "AsyncFunctionDef")
+        if node_type in ("Yield", "YieldFrom", "Await"):
+            self._record_suspension(node_type, context)
         if not _blocks.prepare(node, context, attr_length, stop):
             raise Invalid("Compiler block limit exceeded")
         if type(node.node).__name__ in ("Call", "ClassDef", "MatchClass"):
@@ -398,6 +437,12 @@ class StdGenerator(AstGenerator):
         assert child.parent is not None
         parent = child.parent.node
         position = child.parent_signature()
+        if (
+            position == ("Return", "value")
+            and context.function is not None
+            and self.use(context.function.is_async_generator)
+        ):
+            return (Placement.NONE,)
         if (
             _is_format_spec(child)
             and self.probability(child, "JoinedStr", context) == 0
@@ -502,7 +547,10 @@ class StdGenerator(AstGenerator):
             assert isinstance(child.parent.node, ast.AnnAssign)
             return (0, 1) if isinstance(child.parent.node.target, ast.Name) else (0,)
         if position == ("comprehension", "is_async"):
-            return _blocks.async_choices(context)
+            choices = _blocks.async_choices(context)
+            if len(choices) > 1 and not self._suspension_allowed("Await", context):
+                return (0,)
+            return choices
         if py315plus and position in (("Import", "is_lazy"), ("ImportFrom", "is_lazy")):
             assert child.parent is not None
             node = child.parent.node
@@ -774,6 +822,8 @@ class StdGenerator(AstGenerator):
             context.in_annotation_return_scope or context.in_ann_assign_annotation
         ):
             raise Invalid
+        if not self._suspension_allowed("Await", context):
+            raise Invalid("Async generators cannot return a value")
         return None
 
     def probability_try_Break(
@@ -1282,6 +1332,8 @@ class StdGenerator(AstGenerator):
             # arg.annotation / returns / AnnAssign.annotation.
             # ClassDef.bases/keywords are still eagerly evaluated, so yield is allowed.
             raise Invalid
+        if not self._suspension_allowed("Yield", context):
+            raise Invalid("Async generators cannot return a value")
         return None
 
     def probability_try_YieldFrom(
@@ -1319,6 +1371,8 @@ class StdGenerator(AstGenerator):
             # in arg.annotation / returns / AnnAssign.annotation.
             # ClassDef.bases/keywords are still eagerly evaluated, so yield from is allowed.
             raise Invalid
+        if not self._suspension_allowed("YieldFrom", context):
+            raise Invalid("Async generators cannot return a value")
         return None
 
     def context_before(
@@ -1328,6 +1382,20 @@ class StdGenerator(AstGenerator):
         is_function_def = node_type in ("FunctionDef", "AsyncFunctionDef", "Lambda")
         generic_annotation = py312plus and _is_generic_annotation(node, attr)
         ctx = context.copy()
+        if attr == "body" and node_type in ("FunctionDef", "AsyncFunctionDef"):
+            ctx.function = context.body_function
+        elif (
+            (attr == "body" and node_type in ("Lambda", "ClassDef"))
+            or (node_type == "GeneratorExp" and attr != "generators")
+            or (
+                node_type == "comprehension"
+                and node.parent is not None
+                and isinstance(node.parent.node, ast.GeneratorExp)
+                and (attr != "iter" or node.parent_attr_index != 0)
+            )
+            or (context.function is not None and annotation_scope(node, attr, compiler_profile))
+        ):
+            ctx.function = None
         if (node_type, attr) == ("comprehension", "iter"):
             ctx.in_comprehension_iter = True
         if node_type == "MatchAs":
@@ -1904,6 +1972,7 @@ class StdGenerator(AstGenerator):
         ):
             context.future_annotations = True
         if type(node.node).__name__ == "comprehension" and attr == "is_async" and value:
+            self._record_suspension("Await", child_context)
             if not _blocks.async_loop(context):
                 raise Invalid("Compiler block limit exceeded")
         if type(node.node).__name__ == "MatchMapping" and attr == "keys":
@@ -1942,71 +2011,8 @@ class StdGenerator(AstGenerator):
         )
         self._add_match_used_names(context, child_context.match_used_names)
 
-    def fix(
-        self, node: GeneratedValue, node_ref: NodeRef, context: Context
-    ) -> GeneratedValue:
-        if isinstance(node, ast.AsyncFunctionDef) and self.use():
-            if any(
-                isinstance(n, (ast.Yield, ast.YieldFrom))
-                for n in walk_function_nodes(node.body)
-            ):
-                for n in walk_function_nodes(node.body):
-                    if isinstance(n, ast.Return):
-                        n.value = None
-
-        return node
-
     def fix_result(self, node: ast.AST) -> ast.AST:
         node = fix_comprehensions(node, self.use, allow_target_reads=py312plus)
-        # Detect non-async FunctionDef bodies that become implicit async
-        # generators: they contain both a yield/yield-from expression AND
-        # an `await` inside an AnnAssign.annotation.  On pre-3.14 the
-        # annotation is evaluated in the function's own scope, so the
-        # compiler sees both `yield` and `await` and promotes the function
-        # to an async generator — even without `async def`.  Async
-        # generators do not permit `return <value>` (SyntaxError: 'return'
-        # with value in async generator); strip any return value.
-        # On 3.14+ (PEP 649) `await` in an annotation is already a
-        # SyntaxError, so probability_try_Await never allows it there;
-        # no FunctionDef can become an implicit async generator that way.
-        if not py314plus:
-            _func_boundaries = (
-                ast.FunctionDef,
-                ast.AsyncFunctionDef,
-                ast.Lambda,
-                ast.ClassDef,
-            )
-            for funcnode in ast.walk(node):
-                if not isinstance(funcnode, ast.FunctionDef):
-                    continue
-                # Check for yield/yield-from in the direct body scope
-                if not any(
-                    isinstance(n, (ast.Yield, ast.YieldFrom))
-                    for n in walk_until(funcnode.body, _func_boundaries)
-                    if isinstance(n, ast.AST)
-                ):
-                    continue
-                # Check for await inside any AnnAssign.annotation anywhere
-                # in the direct body scope — including those nested inside
-                # While/If/Try/With/etc. (annotations evaluated in function
-                # scope on pre-3.14)
-                if not any(
-                    isinstance(n, ast.Await)
-                    for stmt in walk_until(funcnode.body, _func_boundaries)
-                    if isinstance(stmt, ast.AnnAssign)
-                    for n in walk_until(stmt.annotation, _func_boundaries)
-                    if isinstance(n, ast.AST)
-                ):
-                    continue
-                # Implicit async generator: strip 'return <value>'
-                for body_node in walk_until(funcnode.body, _func_boundaries):
-                    if (
-                        isinstance(body_node, ast.Return)
-                        and body_node.value is not None
-                        and self.use(True)
-                    ):
-                        body_node.value = None
-
         return self.fix_nonlocal(node)
 
     def fix_nonlocal(self, node: ast.AST) -> ast.AST:

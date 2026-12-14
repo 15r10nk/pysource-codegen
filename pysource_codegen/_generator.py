@@ -39,6 +39,20 @@ class TypeParameterState:
 
 
 @dataclass
+class FunctionState:
+    """Facts shared by children that execute in the same function."""
+
+    is_async: bool
+    has_value_return: bool = False
+    has_yield: bool = False
+    has_annotation_await: bool = False
+
+    @property
+    def is_async_generator(self) -> bool:
+        return self.has_yield and (self.is_async or self.has_annotation_await)
+
+
+@dataclass
 class Context:
     """Mutable scope-tracking context threaded through the generator.
 
@@ -47,6 +61,8 @@ class Context:
     stay shared to retain constraints between siblings; capture plans are immutable.
     """
 
+    function: FunctionState | None = None
+    body_function: FunctionState | None = None
     blocks: BlockBudget = field(default_factory=BlockBudget)
     block_body: BlockBudget | None = None
     block_comprehension: ComprehensionBudget | None = None
@@ -359,6 +375,9 @@ class AstGenerator:
     ) -> Context:
         return context
 
+    def child_selected(self, child: NodeRef, context: Context) -> None:
+        """Record a nonempty field choice before visiting its contents."""
+
     def context_after(
         self,
         context: Context,
@@ -534,6 +553,7 @@ class AstGenerator:
                 ):
                     child_place(None)
                 else:
+                    self.child_selected(child_parent_node, child_context)
                     self.generate_impl(
                         child_place, child_parent_node, node_type, depth, child_context
                     )
