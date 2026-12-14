@@ -49,7 +49,29 @@ compile(ast.fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)
 
 def _normalize_roundtrip(tree: ast.Module) -> ast.Module:
     """Keep the existing structural comparison independent of quote spelling."""
-    normalized = copy.deepcopy(tree)
+    try:
+        normalized = copy.deepcopy(tree)
+    except TypeError:
+        # CPython 3.15 can compile an implicit keyword.arg default but fail
+        # to reconstruct the same node during deepcopy.
+        keywords = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.keyword)
+            and "arg" not in vars(node)
+            and getattr(node, "arg", False) is None
+        ]
+        if not keywords:
+            raise
+
+        # Register every copy first so nested keywords refer to their copies.
+        memo = {id(node): ast.keyword.__new__(type(node)) for node in keywords}
+        for node in keywords:
+            keyword = memo[id(node)]
+            vars(keyword).update(copy.deepcopy(vars(node), memo))
+            keyword.arg = None
+        normalized = copy.deepcopy(tree, memo)
+
     for node in ast.walk(normalized):
         if hasattr(node, "type_ignores"):
             node.type_ignores = []
