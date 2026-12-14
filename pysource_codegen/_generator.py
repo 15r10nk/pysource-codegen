@@ -558,17 +558,28 @@ class AstGenerator:
         stop: bool,
         context: Context,
     ) -> None:
-        allowed_types = self.allowed_child_types(parent_node, ast_type_name, context)
+        chosen = self.choose_child_type(parent_node, info, ast_type_name, stop, context)
+        self.generate_impl(place, parent_node, chosen, depth, context)
+
+    def choose_child_type(
+        self,
+        child: NodeRef,
+        info: UnionNodeType,
+        ast_type_name: str,
+        stop: bool,
+        context: Context,
+    ) -> str:
+        """Select a concrete type for this union field."""
+        allowed_types = self.allowed_child_types(child, ast_type_name, context)
         inspect_all = self.inspect_all_alternatives
         if stop and not inspect_all:
             for final in self.terminal_preferences:
                 if (
                     final in info.options
                     and (allowed_types is None or final in allowed_types)
-                    and self.probability(parent_node, final, context) > 0
+                    and self.probability(child, final, context) > 0
                 ):
-                    self.generate_impl(place, parent_node, final, depth, context)
-                    return
+                    return final
 
         options = []
         weights = []
@@ -576,7 +587,7 @@ class AstGenerator:
         for option in info.options:
             weight = 0.0
             if allowed_types is None or option in allowed_types:
-                weight = self.probability(parent_node, option, context)
+                weight = self.probability(child, option, context)
             if weight > 0:
                 options.append(option)
                 weights.append(weight)
@@ -588,27 +599,17 @@ class AstGenerator:
             skipped = [option for option in rejected if not self.use()]
             assert len(skipped) <= 1, skipped
             if skipped:
-                self.generate_impl(place, parent_node, skipped[0], depth, context)
-                return
+                return skipped[0]
 
         if not options:
             raise Invalid(f"No allowed alternatives for {ast_type_name}")
         if stop:
             for final in self.terminal_preferences:
                 if final in options:
-                    self.generate_impl(place, parent_node, final, depth, context)
-                    return
-        chosen = (
-            options[0] if len(options) == 1 else self.rand.choices(options, weights)[0]
-        )
-
-        self.generate_impl(
-            place,
-            parent_node,
-            chosen,
-            depth,
-            context,
-        )
+                    return final
+        if len(options) == 1:
+            return options[0]
+        return self.rand.choices(options, weights)[0]
 
     def builtin_choices(
         self, child: NodeRef, context: Context

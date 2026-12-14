@@ -91,6 +91,7 @@ Abstract base class for generation.  Subclasses override hooks:
 |--------|---------|
 | `probability_try(node, parents, child_name)` | Return weight for `child_name` at this position, or `raise Invalid` to forbid it |
 | `probability(node, parents, child_name)` | Wraps `probability_try`, converts `Invalid` → 0 |
+| `choose_child_type(child, info, ast_type_name, stop, context)` | Select a concrete union member before the shared generation step |
 | `generate_field(node, attr, context, generate)` | Decide when to generate a field |
 | `finish_generation(tree, context)` | Complete the outer scope and drain deferred bodies |
 | `same_length()` | Declare which attribute pairs must have the same list length (e.g. `Compare.ops` / `Compare.comparators`) |
@@ -107,7 +108,7 @@ Abstract base class for generation.  Subclasses override hooks:
 
 Generation dispatches to:
 - `generate_NodeType` — instantiate the node, then recursively generate each field.
-- `generate_UnionNodeType` — pick one option by weighted random (`rand.choices`) or deterministically when only one option has non-zero probability.
+- `generate_UnionNodeType` — generate the concrete type returned by `choose_child_type`. The default selector uses weighted random choice (`rand.choices`) when multiple candidates are allowed.
   At the growth limit, preferred terminal types are checked first. Probe generators
   set `inspect_all_alternatives = True` to retain the complete alternative search.
 - `generate_BuiltinNodeType` — produce a leaf value (identifier, int, string, or constant).

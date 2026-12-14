@@ -39,19 +39,17 @@ class AstChecker(StdGenerator):
             return frozenset() if value is None else frozenset({value})
         return self._pattern_bound_names(value)
 
-    def generate_UnionNodeType(
-        self, place, parent_node, info, ast_type_name, depth, stop, context
-    ):
-        target = parent_node.value_in(self.target)
+    def choose_child_type(self, child, info, ast_type_name, stop, context):
+        target = child.value_in(self.target)
         chosen = type(target).__name__
         # Validate the known choice using the same grammar and rules as generation.
         if (
             chosen not in info.options
-            or self.child_probability(parent_node, ast_type_name, chosen, context) <= 0
+            or self.child_probability(child, ast_type_name, chosen, context) <= 0
         ):
             raise _InvalidTree()
 
-        self.generate_impl(place, parent_node, chosen, depth, context)
+        return chosen
 
     def attr_length_provider(self, parent_node: NodeRef, context=None):
         target_parent = parent_node.value_in(self.target)

@@ -677,27 +677,22 @@ class StdGenerator(AstGenerator):
             place, parent_node, info, ast_type_name, depth, stop, context
         )
 
-    def generate_UnionNodeType(
+    def choose_child_type(
         self,
-        place: Callable[[GeneratedValue], NodeRef],
-        parent_node: NodeRef,
+        child: NodeRef,
         info: UnionNodeType,
         ast_type_name: str,
-        depth: int,
         stop: bool,
         context: Context,
-    ) -> None:
+    ) -> str:
         if ast_type_name == "expr_context" and not self.inspect_all_alternatives:
-            allowed_types = self.allowed_child_types(parent_node, ast_type_name, context)
+            allowed_types = self.allowed_child_types(child, ast_type_name, context)
             if allowed_types is not None and len(allowed_types) == 1:
                 (chosen,) = allowed_types
                 if chosen in info.options:
-                    self.generate_impl(place, parent_node, chosen, depth, context)
-                    return
+                    return chosen
 
-        super().generate_UnionNodeType(
-            place, parent_node, info, ast_type_name, depth, stop, context
-        )
+        return super().choose_child_type(child, info, ast_type_name, stop, context)
 
     def allowed_child_types(
         self, node: NodeRef, ast_type_name: str, context: Context
