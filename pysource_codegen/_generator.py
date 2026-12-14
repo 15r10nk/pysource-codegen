@@ -134,13 +134,6 @@ class Context:
     in_comprehension_iter: bool = False
     # True inside ClassDef.body but NOT inside a nested function/lambda
     in_class_not_function: bool = False
-    # True inside any annotation-like position: ClassDef.bases/keywords,
-    # FunctionDef/AsyncFunctionDef.returns, arg.annotation, TypeAlias.value,
-    # TypeVar.bound, and (3.13+) type-param default_value fields.
-    # NOTE: superset of in_annotation_return_scope and in_type_scope.
-    # Rules should prefer the narrower flags (in_type_scope, in_annotation_return_scope,
-    # in_ann_assign_annotation) rather than this broad flag.
-    in_annotation_scope: bool = False
     # True inside AnnAssign.annotation
     in_ann_assign_annotation: bool = False
     # True inside TypeAlias.value when also inside ClassDef.body
@@ -168,21 +161,9 @@ class Context:
     # NOT cleared at SetComp/ListComp/DictComp boundaries (nested comprehensions stay).
     # Cleared at function/lambda/class/GeneratorExp boundaries.
     in_comprehension_in_ann_assign_annotation: bool = False
-    # True inside a SetComp/ListComp/DictComp that is nested inside an
-    # annotation-return-scope position (arg.annotation, FunctionDef.returns,
-    # AsyncFunctionDef.returns) without an intervening function/class/GeneratorExp
-    # boundary.  Same reasoning as in_comprehension_in_ann_assign_annotation: on
-    # py314+, these positions become non-async lazy code objects (PEP 649), so await
-    # inside a set/list/dict comprehension there is a SyntaxError
-    # ("asynchronous comprehension outside of an asynchronous function").
-    # NOT cleared at SetComp/ListComp/DictComp boundaries (nested comprehensions stay).
-    # Cleared at function/lambda/class/GeneratorExp boundaries.
-    in_comprehension_in_annotation_return_scope: bool = False
     # True inside arg.annotation, FunctionDef.returns, or AsyncFunctionDef.returns.
     # These three positions become lazily-evaluated code objects under PEP 649 (3.14+),
     # which makes := a SyntaxError there even though it is valid in ClassDef.bases etc.
-    # Use this flag when a restriction applies *only* to these PEP-649 positions, not
-    # to the broader set covered by in_annotation_scope.
     in_annotation_return_scope: bool = False
     # Postponed annotations from a preceding future import (Python 3.10+).
     future_annotations: bool = False

@@ -718,15 +718,6 @@ class StdGenerator(AstGenerator):
                 # Leave an expression slot before the mandatory trailing text.
                 raise Invalid("A format-spec text tail needs a preceding expression")
 
-        if 0:
-            if (
-                not py312plus
-                and p_info == ("FormattedValue", "value")
-                and child_name != "Constant"
-            ):
-                # TODO: WHY?
-                raise Invalid
-
         if p_info == ("FormattedValue", "format_spec") and child_name != "JoinedStr":
             raise Invalid
 
@@ -1136,20 +1127,6 @@ class StdGenerator(AstGenerator):
             # Lazy (3.14+) and postponed annotations forbid := directly in
             # arg.annotation / returns / AnnAssign.annotation.
             # ClassDef.bases/keywords are still eager, so walrus is allowed there.
-            raise Invalid
-        return None
-
-    def probability_try_NonLocal(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
-        context: Context,
-    ) -> float | None:
-        if p_info == ("Module", "body"):
             raise Invalid
         return None
 
@@ -1623,46 +1600,6 @@ class StdGenerator(AstGenerator):
         elif attr == "body" and is_function_def:
             ctx.in_class_not_function = False
 
-        # --- in_annotation_scope: broad set of annotation-like positions —
-        #     ClassDef.bases/keywords, returns, arg.annotation, TypeAlias.value,
-        #     TypeVar.bound, and type-param default_value (3.13+).
-        #     This is a superset of in_annotation_return_scope and in_type_scope.
-        #     Rules should prefer the narrower flags rather than this broad flag. ---
-        if (node_type, attr) in (
-            ("ClassDef", "bases"),
-            ("ClassDef", "keywords"),
-            ("FunctionDef", "returns"),
-            ("AsyncFunctionDef", "returns"),
-            ("arg", "annotation"),
-            ("TypeAlias", "value"),
-            ("TypeVar", "bound"),
-            # py3.13+: type param defaults also forbid walrus/yield/await
-            ("TypeVar", "default_value"),
-            ("TypeVarTuple", "default_value"),
-            ("ParamSpec", "default_value"),
-        ):
-            ctx.in_annotation_scope = True
-        elif (node_type, attr) in (
-            ("GeneratorExp", "elt"),
-            ("ListComp", "elt"),
-            ("SetComp", "elt"),
-            ("DictComp", "key"),
-            ("DictComp", "value"),
-        ) or (
-            attr == "body"
-            and node_type
-            in (
-                "FunctionDef",
-                "AsyncFunctionDef",
-                "Lambda",
-                "ClassDef",
-            )
-        ):
-            # All comprehensions create their own implicit function scope, so
-            # annotation-scope restrictions from the surrounding code do not apply
-            # inside their body (elt/key/value).
-            ctx.in_annotation_scope = False
-
         # --- in_ann_assign_annotation: inside AnnAssign.annotation ---
         if node_type == "AnnAssign" and attr == "annotation":
             ctx.in_ann_assign_annotation = True
@@ -1840,20 +1777,7 @@ class StdGenerator(AstGenerator):
         elif is_function_def or node_type in ("ClassDef", "GeneratorExp"):
             ctx.in_comprehension_in_ann_assign_annotation = False
 
-        # --- in_comprehension_in_annotation_return_scope: inside a SetComp/ListComp/DictComp
-        #     nested inside an annotation-return-scope position (arg.annotation,
-        #     FunctionDef.returns, AsyncFunctionDef.returns) without an intervening
-        #     function/class/GeneratorExp boundary.  Same reasoning as
-        #     in_comprehension_in_ann_assign_annotation. ---
-        if node_type in ("SetComp", "ListComp", "DictComp") and (
-            context.in_annotation_return_scope
-            or context.in_comprehension_in_annotation_return_scope
-        ):
-            ctx.in_comprehension_in_annotation_return_scope = True
-        elif is_function_def or node_type in ("ClassDef", "GeneratorExp"):
-            ctx.in_comprehension_in_annotation_return_scope = False
-
-        # --- in_annotation_return_scope: subset of in_annotation_scope covering only the three positions
+        # --- in_annotation_return_scope: the three positions
         #     that PEP 649 (3.14+) makes lazily-evaluated code objects: arg.annotation,
         #     FunctionDef.returns, AsyncFunctionDef.returns.  The walrus operator := becomes a
         #     SyntaxError specifically in these positions in 3.14+, while it is still valid in

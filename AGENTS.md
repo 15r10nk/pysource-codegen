@@ -29,13 +29,9 @@ pysource_codegen/         # Main package
   _declarations.py        # Global/nonlocal resolution at lexical scope completion
   _limits.py              # Runtime detection of f-string nesting limits
   _utils.py               # Helpers: ast_dump, unparse, equal_ast, walk_*, arguments …
-  static_type_info.py     # Hand-written AST schema (NodeType / UnionNodeType / BuiltinNodeType)
   types.py                # Dataclasses for the three schema types
-  ast_info.py             # get_info() – looks up static_type_info at runtime
+  ast_info.py             # get_info() – reads the running Python's AST schema
   py.typed                # PEP 561 marker
-  rules/
-    rules_base.py         # RulesBase abstract base class
-    legacy.py             # Placeholder Rules subclass
 
 tests/
   test_samples.py        # One sample runner for source and AST fixtures
@@ -53,9 +49,9 @@ run_all.py                # Run tests across multiple Python versions
 
 ## Key Abstractions
 
-### `NodeType` / `UnionNodeType` / `BuiltinNodeType`  (`types.py`, `static_type_info.py`)
+### `NodeType` / `UnionNodeType` / `BuiltinNodeType`  (`types.py`, `ast_info.py`)
 
-The AST grammar is encoded as a hand-written dictionary in `static_type_info.py`.
+`get_info()` builds and caches the schema from the running Python's `ast` class docstrings.
 
 - **`NodeType`** — a concrete AST node.
   `fields` maps `attr_name → (child_type_name, quantity)` where quantity is:
@@ -63,7 +59,7 @@ The AST grammar is encoded as a hand-written dictionary in `static_type_info.py`
   - `"?"` — optional (may be `None`)
   - `"*"` — a list of zero or more children
 
-- **`UnionNodeType`** — a named choice between several node type names (e.g. `"stmt"`, `"expr"`, `"_deleteTargets"`).
+- **`UnionNodeType`** — a named choice between several node type names (e.g. `"stmt"` or `"expr"`).
 
 - **`BuiltinNodeType`** — a leaf value of kind `"identifier"`, `"int"`, `"string"`, or `"constant"`.
 
@@ -300,7 +296,8 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 
 4. **List-length constraints** go in `StdGenerator.same_length` (and in `AstChecker.attr_length_provider` which reads them automatically).
 
-5. **New AST node types** must be added to `static_type_info.py` with the correct `NodeType` / `UnionNodeType` entries.  The `_deleteTargets` pseudo-union is an example of a synthetic union used to restrict which node types may appear in a specific position.
+5. **New AST node types** are discovered from the running interpreter. Add
+   grammar or placement rules where the AST schema alone is insufficient.
 
 6. **Pattern captures** use shared allocation bounds and post-placement checks in `StdGenerator`. Override selection hooks in `AstChecker`, not the validation rules. Duplicate captures, inconsistent OR alternatives, and unfulfilled capture budgets raise `Invalid` in both paths.
 

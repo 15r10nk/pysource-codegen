@@ -4,22 +4,16 @@ import ast
 import sys
 import typing
 
-from ._scopes import defaults
-
 __all__ = [
     "ast_dump",
     "ast_literal",
     "arguments",
-    "walk_until",
     "walk_childs_first",
-    "walk_function_nodes",
     "equal_ast",
     "interpolation_text_matches",
-    "only_firstone",
-    "unique_by",
     "unparse",
 ]
-from typing import Callable, Hashable, Iterator, List, TypeVar, Union, Any
+from typing import Callable, Iterator, List, Union
 
 # Recursive value type used in AST comparisons: can be an AST node, a list of
 # values, or a primitive leaf value. We use a forward reference for the list
@@ -131,49 +125,10 @@ def arguments(
     return [arg for arg in lst if arg is not None]
 
 
-def walk_until(
-    node: ast.AST | list[Any], stop: type | tuple[type, ...]
-) -> Iterator[ast.AST | list[Any]]:
-    if isinstance(node, stop):
-        return
-    yield node
-    if isinstance(node, list):
-        for e in node:
-            yield from walk_until(e, stop)
-        return
-    for child in ast.iter_child_nodes(node):
-        yield from walk_until(child, stop)
-
-
 def walk_childs_first(node: ast.AST) -> Iterator[ast.AST]:
     for e in ast.iter_child_nodes(node):
         yield from walk_childs_first(e)
         yield e
-
-
-def walk_function_nodes(node: ast.AST | list[Any]) -> Iterator[ast.AST | list[Any]]:
-    if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef, ast.Lambda)):
-        for argument in arguments(node):
-            if argument.annotation:
-                yield from walk_function_nodes(argument.annotation)
-        for default in defaults(node.args):
-            yield from walk_function_nodes(default)
-
-        if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
-            for decorator in node.decorator_list:
-                yield from walk_function_nodes(decorator)
-
-            if node.returns is not None:
-                yield from walk_function_nodes(node.returns)
-
-        return
-    yield node
-    if isinstance(node, list):
-        for e in node:
-            yield from walk_function_nodes(e)
-        return
-    for child in ast.iter_child_nodes(node):
-        yield from walk_function_nodes(child)
 
 
 def equal_ast(
@@ -210,20 +165,3 @@ def equal_ast(
         if lhs != rhs:
             dbg()
         return lhs == rhs
-
-
-T = TypeVar("T")
-
-
-def only_firstone(lst: list[T], condition: Callable[[T], bool]) -> None:
-    found = False
-    for i, e in reversed(list(enumerate(lst))):
-        if condition(e):
-            if found:
-                del lst[i]
-            found = True
-
-
-def unique_by(lst: list[T], key: Callable[[T], Hashable]) -> list[T]:
-    return list({key(e): e for e in lst}.values())
-    # Added return type for clarity
