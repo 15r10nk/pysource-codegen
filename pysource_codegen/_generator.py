@@ -347,6 +347,7 @@ class AstGenerator:
         return True
 
     def probability(self, node: NodeRef, child_name: str, context: Context) -> float:
+        """Check individual rules after the static child types have been applied."""
         try:
             return self.probability_try(node, child_name, context)
         except Invalid:
@@ -552,6 +553,21 @@ class AstGenerator:
                 new_node, attr, context, partial(generate_field, attr),
             )
 
+    def allowed_child_types(
+        self, node: NodeRef, ast_type_name: str, context: Context
+    ) -> frozenset[str] | None:
+        """Return the static constraints on a union, or None for no restriction."""
+        return None
+
+    def child_probability(
+        self, node: NodeRef, ast_type_name: str, child_name: str, context: Context
+    ) -> float:
+        """Check static and individual rules for a single union alternative."""
+        allowed_types = self.allowed_child_types(node, ast_type_name, context)
+        if allowed_types is not None and child_name not in allowed_types:
+            return 0
+        return self.probability(node, child_name, context)
+
     def generate_UnionNodeType(
         self,
         place: Callable[[GeneratedValue], NodeRef],
@@ -562,10 +578,12 @@ class AstGenerator:
         stop: bool,
         context: Context,
     ) -> None:
+        allowed_types = self.allowed_child_types(parent_node, ast_type_name, context)
         if stop and not self.inspect_all_alternatives:
             for final in self.terminal_preferences:
                 if (
                     final in info.options
+                    and (allowed_types is None or final in allowed_types)
                     and self.probability(parent_node, final, context) > 0
                 ):
                     self.generate_impl(place, parent_node, final, depth, context)
@@ -574,7 +592,12 @@ class AstGenerator:
         options_list = [
             (option, self.probability(parent_node, option, context))
             for option in info.options
+            if allowed_types is None or option in allowed_types
         ]
+        if self.inspect_all_alternatives and allowed_types is not None:
+            # The probe can select a rejected type through the same use() hook.
+            weights = dict(options_list)
+            options_list = [(option, weights.get(option, 0)) for option in info.options]
 
         # check if an invalid can actually be valid (tests/find_valid_source.py)
         invalid_option = [

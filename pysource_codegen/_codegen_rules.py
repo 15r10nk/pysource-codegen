@@ -129,18 +129,39 @@ _reserved_bindings = {
 }
 
 
+_field_child_types = {
+    ("JoinedStr", "values"): frozenset({"Constant", "FormattedValue"}),
+    ("FormattedValue", "format_spec"): frozenset({"JoinedStr"}),
+    ("AnnAssign", "target"): frozenset({"Name", "Attribute", "Subscript"}),
+    ("NamedExpr", "target"): frozenset({"Name"}),
+}
+if py312plus:
+    _field_child_types["TypeAlias", "name"] = frozenset({"Name"})
+if py314plus:
+    _field_child_types["TemplateStr", "values"] = frozenset({"Constant", "Interpolation"})
+    _field_child_types["Interpolation", "format_spec"] = frozenset({"JoinedStr"})
+
+_delete_target_types = frozenset({"Name", "Attribute", "Subscript", "List", "Tuple"})
+_store_target_types = _delete_target_types | {"Starred"}
+_match_class_types = frozenset({"Name", "Attribute"})
+_delete_context_types = frozenset({"Del"})
+_store_context_types = frozenset({"Store"})
+_load_context_types = frozenset({"Load"})
+
+
 # The expression grammar inside value patterns and mapping keys is deliberately
 # small. Constant values are checked separately by the shared predicate below.
 _pattern_children = {
-    ("MatchValue", "value"): {"Attribute", "Constant", "UnaryOp", "BinOp"},
-    ("MatchMapping", "keys"): {"Attribute", "Constant", "UnaryOp", "BinOp"},
-    ("Attribute", "value"): {"Attribute", "Name"},
-    ("UnaryOp", "op"): {"USub", "UAdd"} if py315plus else {"USub"},
-    ("UnaryOp", "operand"): {"Constant"},
-    ("BinOp", "left"): {"Constant", "UnaryOp"},
-    ("BinOp", "op"): {"Add", "Sub"},
-    ("BinOp", "right"): {"Constant"},
+    ("MatchValue", "value"): frozenset({"Attribute", "Constant", "UnaryOp", "BinOp"}),
+    ("MatchMapping", "keys"): frozenset({"Attribute", "Constant", "UnaryOp", "BinOp"}),
+    ("Attribute", "value"): frozenset({"Attribute", "Name"}),
+    ("UnaryOp", "op"): frozenset({"USub", "UAdd"} if py315plus else {"USub"}),
+    ("UnaryOp", "operand"): frozenset({"Constant"}),
+    ("BinOp", "left"): frozenset({"Constant", "UnaryOp"}),
+    ("BinOp", "op"): frozenset({"Add", "Sub"}),
+    ("BinOp", "right"): frozenset({"Constant"}),
 }
+_no_child_types: frozenset[str] = frozenset()
 
 
 def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
@@ -440,7 +461,7 @@ class StdGenerator(AstGenerator):
             return (Placement.NONE,)
         if (
             _is_format_spec(child)
-            and self.probability(child, "JoinedStr", context) == 0
+            and self.child_probability(child, "expr", "JoinedStr", context) == 0
             and self.use()
         ):
             return (Placement.NONE,)
@@ -656,26 +677,58 @@ class StdGenerator(AstGenerator):
             place, parent_node, info, ast_type_name, depth, stop, context
         )
 
+    def allowed_child_types(
+        self, node: NodeRef, ast_type_name: str, context: Context
+    ) -> frozenset[str] | None:
+        if ast_type_name == "expr_context":
+            if context.in_delete_target:
+                return _delete_context_types
+            if context.in_store_target:
+                return _store_context_types
+            return _load_context_types
+
+        if ast_type_name != "expr":
+            if context.in_pattern_value and ast_type_name in ("unaryop", "operator"):
+                return _pattern_children.get(node.parent_signature(), _no_child_types)
+            return None
+
+        position = node.parent_signature()
+        allowed_types = _field_child_types.get(position)
+        if context.in_delete_target:
+            allowed_types = (
+                _delete_target_types
+                if allowed_types is None
+                else allowed_types & _delete_target_types
+            )
+        elif context.in_store_target:
+            allowed_types = (
+                _store_target_types
+                if allowed_types is None
+                else allowed_types & _store_target_types
+            )
+        if context.in_pattern_value:
+            pattern_types = _pattern_children.get(position, _no_child_types)
+            allowed_types = (
+                pattern_types
+                if allowed_types is None
+                else allowed_types & pattern_types
+            )
+        if context.in_match_class_cls:
+            allowed_types = (
+                _match_class_types
+                if allowed_types is None
+                else allowed_types & _match_class_types
+            )
+        return allowed_types
+
     def probability_try(
         self, node: NodeRef, child_name: str, context: Context
     ) -> float:
         par = node.parent
         assert par is not None
-        p_info = node.parent_signature()
 
         if not _blocks.allowed(node, child_name, context):
             raise Invalid("Compiler block limit exceeded")
-
-        if child_name in ("Store", "Del", "Load"):
-            if context.in_delete_target:
-                expected = "Del"
-            elif context.in_store_target:
-                expected = "Store"
-            else:
-                expected = "Load"
-            if child_name != expected:
-                raise Invalid("Expression context does not match its position")
-            return 1
 
         child_method = self._child_dispatch.get(child_name)
         if child_method is not None:
@@ -683,12 +736,6 @@ class StdGenerator(AstGenerator):
             if result is not None:
                 return result
 
-        # f-string structural exclusions
-        if p_info == ("JoinedStr", "values") and child_name not in (
-            "Constant",
-            "FormattedValue",
-        ):
-            raise Invalid
         if (
             child_name == "Constant"
             and node.parent_attr == "values"
@@ -708,54 +755,6 @@ class StdGenerator(AstGenerator):
             ):
                 # Leave an expression slot before the mandatory trailing text.
                 raise Invalid("A format-spec text tail needs a preceding expression")
-
-        if p_info == ("FormattedValue", "format_spec") and child_name != "JoinedStr":
-            raise Invalid
-
-        if context.in_delete_target and child_name not in (
-            "Name",
-            "Attribute",
-            "Subscript",
-            "List",
-            "Tuple",
-        ):
-            raise Invalid
-
-        assign_target = ("Subscript", "Attribute", "Name", "Starred", "List", "Tuple")
-
-        if context.in_store_target and child_name not in assign_target:
-            raise Invalid
-
-        if p_info == ("AnnAssign", "target"):
-            if child_name not in ("Name", "Attribute", "Subscript"):
-                raise Invalid
-
-        if p_info == ("NamedExpr", "target") and child_name != "Name":
-            raise Invalid
-
-        if context.in_pattern_value and child_name not in _pattern_children.get(
-            p_info, ()
-        ):
-            raise Invalid
-
-        if context.in_match_class_cls:
-            if child_name not in ("Name", "Attribute"):
-                raise Invalid
-
-        # type alias
-        if py312plus:
-            if p_info == ("TypeAlias", "name") and child_name != "Name":
-                raise Invalid
-
-        if sys.version_info >= (3, 14):
-            if p_info == ("TemplateStr", "values") and child_name not in (
-                "Interpolation",
-                "Constant",
-            ):
-                raise Invalid
-
-            if p_info == ("Interpolation", "format_spec") and child_name != "JoinedStr":
-                raise Invalid
 
         return 1
 
