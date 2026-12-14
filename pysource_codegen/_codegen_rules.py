@@ -194,10 +194,6 @@ class StdGenerator(AstGenerator):
                     StdGenerator,
                     NodeRef,
                     NodeRef,
-                    NodeRef | None,
-                    str,
-                    str,
-                    tuple[str, str],
                     Context,
                 ],
                 float | None,
@@ -665,10 +661,7 @@ class StdGenerator(AstGenerator):
     ) -> float:
         par = node.parent
         assert par is not None
-        gpar = par.parent
-        p_type = type(par.node).__name__
-        p_attr = node.parent_attr
-        p_info = (p_type, p_attr)
+        p_info = node.parent_signature()
 
         if not _blocks.allowed(node, child_name, context):
             raise Invalid("Compiler block limit exceeded")
@@ -686,9 +679,7 @@ class StdGenerator(AstGenerator):
 
         child_method = self._child_dispatch.get(child_name)
         if child_method is not None:
-            result = child_method(
-                self, node, par, gpar, p_type, p_attr, p_info, context
-            )
+            result = child_method(self, node, par, context)
             if result is not None:
                 return result
 
@@ -700,7 +691,7 @@ class StdGenerator(AstGenerator):
             raise Invalid
         if (
             child_name == "Constant"
-            and p_attr == "values"
+            and node.parent_attr == "values"
             and isinstance(par.node, JoinedStrOrTemplateStr)
         ):
             if self.use(
@@ -772,10 +763,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if not context.can_await:
@@ -786,10 +773,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if not context.can_await:
@@ -800,10 +783,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if not context.can_await:
@@ -820,10 +799,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if not context.in_loop:
@@ -834,10 +809,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if not context.in_loop:
@@ -848,10 +819,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if (
@@ -870,10 +837,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         return 30
@@ -882,13 +845,9 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
-        if p_type != "JoinedStr":
+        if type(par.node) is not ast.JoinedStr:
             # TODO: doc says this should be valid, maybe a bug in the python doc
             # see https://github.com/python/cpython/issues/111257
             raise Invalid
@@ -907,10 +866,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if (
@@ -929,13 +884,9 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
-        if sys.version_info >= (3, 14) and p_type != "TemplateStr":
+        if sys.version_info >= (3, 14) and type(par.node) is not ast.TemplateStr:
             raise Invalid
         return None
 
@@ -943,10 +894,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if context.fstring_value_depth > f_string_expr_limit:
@@ -957,10 +904,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if (
@@ -980,13 +923,12 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
-        if p_info in (("AugAssign", "target"), ("AnnAssign", "target")):
+        if node.parent_signature() in (
+            ("AugAssign", "target"),
+            ("AnnAssign", "target"),
+        ):
             raise Invalid
         return None
 
@@ -994,10 +936,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if (
@@ -1016,10 +954,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if sys.version_info < (3, 10):
@@ -1037,10 +971,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if self._remaining_pattern_names(context):
@@ -1051,10 +981,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if self._remaining_pattern_names(context):
@@ -1065,10 +991,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         return None
@@ -1077,10 +999,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if (
@@ -1100,10 +1018,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if context.in_comprehension_iter or context.in_comprehension_target:
@@ -1134,10 +1048,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if not context.in_function_or_class or self.use(not context.scope.visible):
@@ -1148,10 +1058,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if not context.in_function:
@@ -1165,10 +1071,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if (
@@ -1187,18 +1089,15 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
+        p_info = node.parent_signature()
         if not (
             p_info == ("Subscript", "slice")
             or (
                 p_info == ("Tuple", "elts")
-                and gpar is not None
-                and (type(gpar.node).__name__, par.parent_attr) == ("Subscript", "slice")  # type: ignore[union-attr]
+                and par.parent is not None
+                and par.parent_signature() == ("Subscript", "slice")
             )
         ):
             raise Invalid
@@ -1208,12 +1107,9 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
+        p_info = node.parent_signature()
         # py311+: *args can have a TypeVarTuple annotation: def f(*x: *Ts)
         if (
             py311plus
@@ -1252,8 +1148,8 @@ class StdGenerator(AstGenerator):
         if (
             not py311plus
             and p_info == ("Tuple", "elts")
-            and gpar is not None
-            and (type(gpar.node).__name__, par.parent_attr) == ("Subscript", "slice")
+            and par.parent is not None
+            and par.parent_signature() == ("Subscript", "slice")
         ):
             # Unpacking directly in a subscript requires Python 3.11.
             # A nested tuple, as in a[(*items,)], is still allowed.
@@ -1271,13 +1167,12 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
-        if p_info in (("AugAssign", "target"), ("AnnAssign", "target")):
+        if node.parent_signature() in (
+            ("AugAssign", "target"),
+            ("AnnAssign", "target"),
+        ):
             raise Invalid
         return None
 
@@ -1285,10 +1180,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if not context.in_function:
@@ -1315,10 +1206,6 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         par: NodeRef,
-        gpar: NodeRef | None,
-        p_type: str,
-        p_attr: str,
-        p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
         if not context.in_function:
