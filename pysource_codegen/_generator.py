@@ -386,46 +386,49 @@ class AstGenerator:
 
     def attr_length_provider(
         self, parent_node: NodeRef, context: Context | None = None
-    ):
+    ) -> Callable[[str, bool], int]:
         ast_type_name = type(parent_node.node).__name__
-        ranges = {}
         depth = parent_node.depth()
 
-        def attr_length(attr_name, stop):
-            same_length = self.same_length()
+        def sample_length(attr_name: str, stop: bool) -> int:
+            minimum, maximum = self.attr_length_bounds(parent_node, attr_name, context)
+            if maximum is not None and maximum < minimum:
+                raise Invalid("No allowed list length")
 
-            if ast_type_name in same_length:
-                attrs = same_length[ast_type_name]
-                if attr_name in attrs[1:]:
-                    return attr_length(attrs[0], stop)
+            if ast_type_name == "arguments" and attr_name == "defaults":
+                # Keep every number of trailing positional defaults equally likely.
+                assert maximum is not None
+                return self.rand.randint(minimum, maximum)
+            if stop or maximum == minimum:
+                return minimum
 
-            if attr_name not in ranges:
-                minimum, maximum = self.attr_length_bounds(
-                    parent_node, attr_name, context
-                )
-                if maximum is not None and maximum < minimum:
-                    raise Invalid("No allowed list length")
+            stop_probability = min(0.30 + 0.03 * depth, 0.60)
+            if ast_type_name == "Module" and attr_name == "body":
+                # The module still has 20 statements on average.
+                stop_probability = 1 / 21
+            # Draw the number of additions before the first stop.
+            extra = int(log1p(-self.rand.random()) / log1p(-stop_probability))
+            length = minimum + extra
+            return length if maximum is None else min(length, maximum)
 
-                if ast_type_name == "arguments" and attr_name == "defaults":
-                    # Keep every number of trailing positional defaults equally likely.
-                    assert maximum is not None
-                    length = self.rand.randint(minimum, maximum)
-                elif stop or maximum == minimum:
-                    length = minimum
-                else:
-                    stop_probability = min(0.30 + 0.03 * depth, 0.60)
-                    if ast_type_name == "Module" and attr_name == "body":
-                        # The module still has 20 statements on average.
-                        stop_probability = 1 / 21
-                    # Draw the number of additions before the first stop.
-                    extra = int(log1p(-self.rand.random()) / log1p(-stop_probability))
-                    length = minimum + extra
-                    if maximum is not None:
-                        length = min(length, maximum)
+        return self._cache_attr_lengths(ast_type_name, sample_length)
 
-                ranges[attr_name] = length
+    def _cache_attr_lengths(
+        self, node_type: str, read_length: Callable[[str, bool], int]
+    ) -> Callable[[str, bool], int]:
+        """Use one cached length for all fields in a linked group."""
+        lengths: dict[str, int] = {}
+        linked_fields: list[str] | None = None
 
-            return ranges[attr_name]
+        def attr_length(attr_name: str, stop: bool) -> int:
+            nonlocal linked_fields
+            if linked_fields is None:
+                linked_fields = self.same_length().get(node_type, [])
+            if linked_fields and attr_name in linked_fields:
+                attr_name = linked_fields[0]
+            if attr_name not in lengths:
+                lengths[attr_name] = read_length(attr_name, stop)
+            return lengths[attr_name]
 
         return attr_length
 

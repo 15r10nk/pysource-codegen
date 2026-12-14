@@ -52,29 +52,19 @@ class AstChecker(StdGenerator):
         return chosen
 
     def attr_length_provider(self, parent_node: NodeRef, context=None):
-        target_parent = parent_node.value_in(self.target)
-        node_type = type(target_parent).__name__
-        same_length = self.same_length()
-        lengths: dict = {}
+        target_parent = None
 
-        def attr_length(attr_name, stop):
-            if attr_name in lengths:
-                return lengths[attr_name]
-            # Enforce same_length: linked attrs must have the same count
-            if node_type in same_length:
-                attrs = same_length[node_type]
-                if attr_name in attrs[1:]:
-                    length = attr_length(attrs[0], stop)
-                    lengths[attr_name] = length
-                    return length
+        def read_length(attr_name, _stop):
+            nonlocal target_parent
+            if target_parent is None:
+                target_parent = parent_node.value_in(self.target)
             length = len(getattr(target_parent, attr_name))
             minimum, maximum = self.attr_length_bounds(parent_node, attr_name, context)
             if length < minimum or (maximum is not None and length > maximum):
                 raise _InvalidTree()
-            lengths[attr_name] = length
             return length
 
-        return attr_length
+        return self._cache_attr_lengths(type(parent_node.node).__name__, read_length)
 
     def _should_place_none(self, child_parent_node, quantity, context=None):
         if "?" not in quantity:
