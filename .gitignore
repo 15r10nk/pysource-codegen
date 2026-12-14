@@ -1,4 +1,5 @@
 .hypothesis/
+/.asv/
 __pycache__
 .python-version
 .coverage

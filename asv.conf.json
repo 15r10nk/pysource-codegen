@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "project": "pysource-codegen",
+  "project_url": "https://github.com/15r10nk/pysource-codegen",
+  "repo": ".",
+  "branches": ["HEAD", "main"],
+  "show_commit_url": "https://github.com/15r10nk/pysource-codegen/commit/",
+  "environment_type": "uv",
+  "pythons": ["3.15.3"],
+  "matrix": {
+    "req": {
+      "pip+ast-decompiler": ["@ git+https://github.com/15r10nk/ast_decompiler.git@f07d96457cd206c17829899f155875d00547ac62"],
+      "asv-runner": ["0.3.1"],
+      "hatchling": ["1.32.4"],
+      "typing-extensions": ["4.15.0"]
+    },
+    "env": {
+      "PYTHONHASHSEED": ["0"]
+    }
+  },
+  "build_command": [
+    "python -m pip wheel --no-deps --no-build-isolation -w {build_cache_dir} {build_dir}"
+  ],
+  "install_command": [
+    "in-dir={env_dir} python -m pip install --no-deps --force-reinstall {wheel_file}"
+  ],
+  "benchmark_dir": "benchmarks",
+  "env_dir": ".asv/env",
+  "results_dir": ".asv/results",
+  "html_dir": ".asv/html"
+}
