@@ -370,11 +370,6 @@ class AstGenerator:
     def none_allowed(self, child: NodeRef) -> bool:
         return True
 
-    def fix(
-        self, node: GeneratedValue, parent: NodeRef, context: Context
-    ) -> GeneratedValue:
-        return node
-
     def use(self, condition: bool = True) -> bool:
         return True
 
@@ -427,7 +422,6 @@ class AstGenerator:
 
         assert result is not None
 
-        self.fix(result, parent_node, context)
         return self.finish_generation(result, context)
 
     def finish_generation(self, result: ast.AST, context: Context) -> ast.AST:
@@ -545,24 +539,6 @@ class AstGenerator:
                     setattr(new_result, attr_name, node)
                     return NodeRef(new_node, attr_name, None, node)
 
-            def store_fixed_child(index: int | None, child_context: Context) -> None:
-                value = getattr(new_result, attr_name, None)
-                if isinstance(value, list):
-                    fixed = self.fix(
-                        value[index],  # type: ignore[index]
-                        new_node.new_child(value[index], attr_name, index),  # type: ignore[index]
-                        child_context,
-                    )
-                    value[index] = fixed  # type: ignore[index]
-                else:
-                    fixed = self.fix(
-                        value, new_node.new_child(value, attr_name), child_context
-                    )
-                    setattr(new_result, attr_name, fixed)
-                self.context_after(
-                    context, child_context, new_node, attr_name, index, fixed
-                )
-
             def gen():
                 if "*" in quantity:
                     current_idx = len(getattr(new_result, attr_name))
@@ -582,7 +558,12 @@ class AstGenerator:
                     self.generate_impl(
                         child_place, child_parent_node, node_type, depth, child_context
                     )
-                store_fixed_child(current_idx, child_context)
+                value = getattr(new_result, attr_name)
+                if current_idx is not None:
+                    value = value[current_idx]
+                self.context_after(
+                    context, child_context, new_node, attr_name, current_idx, value
+                )
 
             if "*" in quantity:
                 length = attr_length(attr_name, stop)

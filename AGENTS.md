@@ -22,7 +22,7 @@ pysource_codegen/         # Main package
   __about__.py            # Version metadata
   _codegen.py             # Top-level generate/is_valid_ast/check entry points
   _generator.py           # Core recursive AST generator (AstGenerator base class + NodeRef)
-  _codegen_rules.py       # StdGenerator: all validity rules / probability_try / fix
+  _codegen_rules.py       # StdGenerator: shared validity rules and scope completion
   _checker.py             # AstChecker: deterministic replaying checker (used by is_valid_ast)
   _values.py              # Values protocol and context-free StringValues domains
   _scopes.py              # Shared compiler-order traversal, annotation boundaries and walrus state
@@ -293,8 +293,8 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 
 2. **Local field constraints** use `allowed_placements`, `builtin_choices`, or
    `probability_try`: generation selects permitted values and the checker checks
-   those same rules. Prefer these over adding post-placement repairs to `fix`.
-   Remaining repairs receive the node and its parent context.
+   those same rules. Use `context_after` to validate completed fields and update
+   shared state.
 
 3. **Lexical-scope completion** runs in `StdGenerator._finish_scope`. Keep local
    constraints in the shared field and node rules.

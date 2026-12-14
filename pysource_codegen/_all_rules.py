@@ -40,11 +40,6 @@ class AllRules:
                 else:
                     method(parent, type_name, context)
 
-    def fix(self, node):
-        for rule in self.rules:
-            node = rule.fix(node)
-        return node
-
     def fix_result(self, node):
         for rule in self.rules:
             node = rule.fix_result(node)
