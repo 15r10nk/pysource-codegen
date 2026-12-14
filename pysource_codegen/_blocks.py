@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING
 
 from ._limits import BlockCost
 from ._limits import compiler_profile as profile
-from ._scopes import annotation_scope
 
 if TYPE_CHECKING:
     from ._generator import Context, NodeRef
@@ -228,14 +227,20 @@ def prepare(node: NodeRef, context: Context, attr_length, stop: bool) -> bool:
     return True
 
 
-def _child_scope(context: Context, child: Context, node: NodeRef, attr: str) -> None:
+def _child_scope(
+    context: Context,
+    child: Context,
+    node: NodeRef,
+    position: tuple[str, str],
+    in_annotation_scope: bool,
+) -> None:
     """Select a child's compiler scope before charging its statement frames."""
-    name = type(node.node).__name__
+    name, attr = position
     if name in _SCOPES and attr == "body":
         assert context.block_body is not None
         child.blocks = context.block_body
         child.block_comprehension = None
-    elif annotation_scope(node, attr, profile):
+    elif in_annotation_scope:
         child.blocks = BlockBudget()
         child.block_comprehension = None
     elif name == "comprehension" and attr == "iter":
@@ -253,8 +258,8 @@ def _child_scope(context: Context, child: Context, node: NodeRef, attr: str) -> 
         child.blocks = plan.loops[-1] if plan.loops else plan.inner
 
 
-def _statement_cost(node: NodeRef, attr: str) -> BlockCost:
-    name = type(node.node).__name__
+def _statement_cost(node: NodeRef, position: tuple[str, str]) -> BlockCost | None:
+    name, attr = position
     cost = 0
     if name in ("With", "AsyncWith") and attr == "body":
         cost = len(getattr(node.node, "items"))
@@ -267,7 +272,7 @@ def _statement_cost(node: NodeRef, attr: str) -> BlockCost:
             or (name == "For" and attr == "iter")
             or (name == "While" and attr == "test")
         )
-        return BlockCost(cost)
+        return BlockCost(cost) if cost else None
     elif name in ("Try", "TryStar"):
         final = bool(getattr(node.node, "finalbody", ()))
         if attr == "finalbody":
@@ -285,15 +290,19 @@ def _statement_cost(node: NodeRef, attr: str) -> BlockCost:
             else profile.exception_handler
         )
         cost = max(0, (2 if star else handler.blocks) - 1)
-    return BlockCost(cost, cost)
+    return BlockCost(cost, cost) if cost else None
 
 
 def before(
-    context: Context, child: Context, node: NodeRef, attr: str, index: int | None
+    context: Context,
+    child: Context,
+    node: NodeRef,
+    position: tuple[str, str],
+    in_annotation_scope: bool,
 ) -> bool:
-    _child_scope(context, child, node, attr)
-    cost = _statement_cost(node, attr)
-    if cost != BlockCost():
+    _child_scope(context, child, node, position, in_annotation_scope)
+    cost = _statement_cost(node, position)
+    if cost is not None:
         if not child.blocks.fits(cost):
             return False
         child.blocks = child.blocks.enter(cost)

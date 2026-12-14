@@ -227,13 +227,15 @@ def resolve_walrus_targets(
     assert not pending, "Every pending walrus target must be resolved at scope completion"
 
 
-def annotation_scope(node: NodeRef, attr: str, profile: CompilerProfile) -> bool:
-    name = type(node.node).__name__
+def annotation_scope(
+    node: NodeRef, position: tuple[str, str], profile: CompilerProfile
+) -> bool:
+    name, attr = position
     if name == "TypeAlias":
         return attr == "value"
     if name in ("TypeVar", "TypeVarTuple", "ParamSpec"):
         return attr in ("bound", "default_value")
-    if profile.lazy_annotations and (name, attr) in (
+    if profile.lazy_annotations and position in (
         ("FunctionDef", "returns"),
         ("AsyncFunctionDef", "returns"),
         ("arg", "annotation"),

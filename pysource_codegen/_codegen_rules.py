@@ -98,8 +98,7 @@ def _import_level_allowed(node: ast.ImportFrom, value: GeneratedValue) -> bool:
     return isinstance(value, int) and value >= (1 if node.module is None else 0)
 
 
-def _is_generic_annotation(node: NodeRef, attr: str) -> bool:
-    position = (type(node.node).__name__, attr)
+def _is_generic_annotation(node: NodeRef, position: tuple[str, str]) -> bool:
     if position == ("arg", "annotation"):
         arguments = node.parent
         function = arguments.parent if arguments is not None else None
@@ -1263,8 +1262,10 @@ class StdGenerator(AstGenerator):
         self, context: Context, node: NodeRef, attr: str, index: int | None
     ) -> Context:
         node_type = type(node.node).__name__
+        position = (node_type, attr)
+        in_annotation_scope = annotation_scope(node, position, compiler_profile)
         is_function_def = node_type in ("FunctionDef", "AsyncFunctionDef", "Lambda")
-        generic_annotation = py312plus and _is_generic_annotation(node, attr)
+        generic_annotation = py312plus and _is_generic_annotation(node, position)
         ctx = context.copy()
         if attr == "body" and node_type in ("FunctionDef", "AsyncFunctionDef"):
             ctx.function = context.body_function
@@ -1277,10 +1278,10 @@ class StdGenerator(AstGenerator):
                 and isinstance(node.parent.node, ast.GeneratorExp)
                 and (attr != "iter" or node.parent_attr_index != 0)
             )
-            or (context.function is not None and annotation_scope(node, attr, compiler_profile))
+            or (context.function is not None and in_annotation_scope)
         ):
             ctx.function = None
-        if (node_type, attr) == ("comprehension", "iter"):
+        if position == ("comprehension", "iter"):
             ctx.in_comprehension_iter = True
         if node_type == "comprehension" and not (
             attr == "iter" and node.parent_attr_index == 0
@@ -1293,7 +1294,7 @@ class StdGenerator(AstGenerator):
         if node_type == "MatchAs":
             ctx.match_as_has_name = bool(self._remaining_pattern_names(context))
 
-        if py310plus and (node_type, attr) == ("match_case", "pattern"):
+        if py310plus and position == ("match_case", "pattern"):
             owner = node.parent
             last_case = True
             if owner is not None:
@@ -1319,7 +1320,7 @@ class StdGenerator(AstGenerator):
                 ctx.in_match_or_pattern = True
                 ctx.match_or_required_names = frozenset()
                 ctx.in_match_case_pattern = True
-            elif (node_type, attr) == ("MatchClass", "cls"):
+            elif position == ("MatchClass", "cls"):
                 ctx.match_required_names = frozenset()
                 ctx.match_used_names = frozenset()
                 ctx.in_match_or_pattern = context.in_match_or_pattern
@@ -1364,11 +1365,10 @@ class StdGenerator(AstGenerator):
         is_function_annassign_annotation = (
             not py314plus
             and context.in_function
-            and (node_type, attr) == ("AnnAssign", "annotation")
+            and position == ("AnnAssign", "annotation")
         )
         if (
-            (node_type, attr)
-            in (
+            position in (
                 ("AsyncFunctionDef", "body"),
                 ("GeneratorExp", "elt"),
             )
@@ -1379,8 +1379,7 @@ class StdGenerator(AstGenerator):
         elif (
             generic_annotation
             or (attr == "body" and node_type in ("FunctionDef", "Lambda", "ClassDef"))
-            or (node_type, attr)
-            in (
+            or position in (
                 ("TypeAlias", "value"),
                 ("TypeVar", "bound"),
                 ("TypeVar", "default_value"),
@@ -1389,8 +1388,7 @@ class StdGenerator(AstGenerator):
             )
             or (
                 py314plus
-                and (node_type, attr)
-                in (
+                and position in (
                     ("FunctionDef", "returns"),
                     ("AsyncFunctionDef", "returns"),
                     ("arg", "annotation"),
@@ -1419,7 +1417,7 @@ class StdGenerator(AstGenerator):
             "FunctionDef", "Lambda", "ClassDef", "TypeAlias"
         ):
             ctx.in_async_context = False
-        elif (node_type, attr) in (
+        elif position in (
             ("AsyncFunctionDef", "returns"),
             ("arg", "annotation"),
             ("TypeVar", "bound"),
@@ -1428,7 +1426,7 @@ class StdGenerator(AstGenerator):
             ("ParamSpec", "default_value"),
         ):
             ctx.in_async_context = False
-        elif py314plus and (node_type, attr) == ("AnnAssign", "annotation"):
+        elif py314plus and position == ("AnnAssign", "annotation"):
             # PEP 649 (3.14+): AnnAssign.annotation is a lazy code object,
             # not evaluated in the surrounding async scope.
             ctx.in_async_context = False
@@ -1439,7 +1437,7 @@ class StdGenerator(AstGenerator):
         # establish their own valid break/continue targets.
         if attr == "body" and node_type in ("For", "While", "AsyncFor"):
             ctx.in_loop = True
-        elif (node_type, attr) == ("TryStar", "handlers"):
+        elif position == ("TryStar", "handlers"):
             ctx.in_loop = False
         elif attr == "body" and node_type in (
             "FunctionDef",
@@ -1477,7 +1475,7 @@ class StdGenerator(AstGenerator):
             ctx.in_trystar_handler = False
 
         # Pattern expressions contain only attributes and numeric literals.
-        if (node_type, attr) in (("MatchValue", "value"), ("MatchMapping", "keys")):
+        if position in (("MatchValue", "value"), ("MatchMapping", "keys")):
             ctx.in_pattern_value = True
 
         # --- in_match_class_cls: inside MatchClass.cls (propagates through Attribute.value chain) ---
@@ -1512,7 +1510,7 @@ class StdGenerator(AstGenerator):
         # --- in_ann_assign_annotation: inside AnnAssign.annotation ---
         if node_type == "AnnAssign" and attr == "annotation":
             ctx.in_ann_assign_annotation = True
-        elif (node_type, attr) in (
+        elif position in (
             ("GeneratorExp", "elt"),
             ("ListComp", "elt"),
             ("SetComp", "elt"),
@@ -1550,8 +1548,7 @@ class StdGenerator(AstGenerator):
         #     Cleared at function/lambda/class body and comprehension elt/key/value
         #     boundaries (same clearing points as in_annotation_return_scope). ---
         if (
-            (node_type, attr)
-            in (
+            position in (
                 ("FunctionDef", "returns"),
                 ("AsyncFunctionDef", "returns"),
             )
@@ -1560,8 +1557,7 @@ class StdGenerator(AstGenerator):
         ):
             ctx.in_typed_func_annotation_in_class = True
         elif (
-            (node_type, attr)
-            in (
+            position in (
                 ("ClassDef", "bases"),
                 ("ClassDef", "keywords"),
             )
@@ -1569,7 +1565,7 @@ class StdGenerator(AstGenerator):
             and getattr(node.node, "type_params", [])
         ):
             ctx.in_typed_func_annotation_in_class = True
-        elif (node_type, attr) == ("arg", "annotation") and ctx.in_class_not_function:
+        elif position == ("arg", "annotation") and ctx.in_class_not_function:
             # node.parent = arguments NodeRef, node.parent.parent = FunctionDef NodeRef.
             # attr_order guarantees type_params is generated before args, so
             # node.parent.parent.node.type_params is already populated here.
@@ -1582,7 +1578,7 @@ class StdGenerator(AstGenerator):
             ctx.in_typed_func_annotation_in_class = bool(
                 func_node is not None and getattr(func_node, "type_params", [])
             )
-        elif (node_type, attr) in (
+        elif position in (
             ("GeneratorExp", "elt"),
             ("ListComp", "elt"),
             ("SetComp", "elt"),
@@ -1608,7 +1604,7 @@ class StdGenerator(AstGenerator):
         #     Tuple.elts / List.elts within the slice, but is cleared when a nested
         #     Subscript is encountered (that nested subscript is in Load context and its
         #     slice can freely contain Starred). ---
-        if (node_type, attr) == ("Subscript", "slice") and context.in_ann_assign_target:
+        if position == ("Subscript", "slice") and context.in_ann_assign_target:
             # Restrict Starred only when the AnnAssign has no value.
             ctx.in_ann_assign_subscript_slice = not context.ann_assign_has_value
         elif (
@@ -1635,7 +1631,7 @@ class StdGenerator(AstGenerator):
             ctx.in_lazy_import = False
 
         # Type scopes also include generic function annotations and class bases.
-        if generic_annotation or (node_type, attr) in (
+        if generic_annotation or position in (
             ("TypeAlias", "value"),
             ("TypeVar", "bound"),
             # py3.13+: default_value has the same walrus/yield/await restrictions
@@ -1644,7 +1640,7 @@ class StdGenerator(AstGenerator):
             ("ParamSpec", "default_value"),
         ):
             ctx.in_type_scope = True
-        elif (node_type, attr) == ("GeneratorExp", "elt") or (
+        elif position == ("GeneratorExp", "elt") or (
             attr == "body"
             and node_type
             in (
@@ -1691,13 +1687,13 @@ class StdGenerator(AstGenerator):
         #     FunctionDef.returns, AsyncFunctionDef.returns.  The walrus operator := becomes a
         #     SyntaxError specifically in these positions in 3.14+, while it is still valid in
         #     ClassDef.bases/keywords (eagerly evaluated) even though those are also annotation scopes. ---
-        if (node_type, attr) in (
+        if position in (
             ("arg", "annotation"),
             ("FunctionDef", "returns"),
             ("AsyncFunctionDef", "returns"),
         ):
             ctx.in_annotation_return_scope = True
-        elif (node_type, attr) in (
+        elif position in (
             ("GeneratorExp", "elt"),
             ("ListComp", "elt"),
             ("SetComp", "elt"),
@@ -1719,18 +1715,18 @@ class StdGenerator(AstGenerator):
         # literal-only specs remain valid at the replacement-field limit.
         if node_type in ("JoinedStr", "TemplateStr") and not _is_format_spec(node):
             ctx.fstring_format_depth = 0
-        if (node_type, attr) in (
+        if position in (
             ("FormattedValue", "format_spec"),
             ("Interpolation", "format_spec"),
         ):
             ctx.fstring_format_depth += 1
 
         # --- fstring_value_depth: count FormattedValue.value ancestors ---
-        if (node_type, attr) == ("FormattedValue", "value"):
+        if position == ("FormattedValue", "value"):
             ctx.fstring_value_depth += 1
 
         # --- in_store_target: transparent through Tuple/List/Starred ---
-        if (node_type, attr) in (
+        if position in (
             ("For", "target"),
             ("AsyncFor", "target"),
             ("AnnAssign", "target"),
@@ -1747,7 +1743,7 @@ class StdGenerator(AstGenerator):
         ):
             ctx.in_store_target = False
 
-        if not _blocks.before(context, ctx, node, attr, index):
+        if not _blocks.before(context, ctx, node, position, in_annotation_scope):
             raise Invalid("Compiler block limit exceeded")
         return ctx
 
