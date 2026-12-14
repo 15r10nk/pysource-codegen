@@ -75,7 +75,7 @@ NodeRef(parent, parent_attr, parent_attr_index, node)
 
 Key methods:
 - `all_parents()` → `list[tuple[str, str]]` — the ancestor chain as `(NodeTypeName, attr_name)` pairs, used throughout as the `parents` argument.
-- `relocate(tree)` — re-roots the same path into a different tree (used by `AstChecker`).
+- `value_in(tree)` — reads the value at the same path in another tree (used by `AstChecker`).
 - `unknown_attr(attr, index=None)` — create a child ref whose node is not yet known (used during generation before the child is placed).
 - `new_child(value, attr, index=None)` — create a child ref after placement.
 

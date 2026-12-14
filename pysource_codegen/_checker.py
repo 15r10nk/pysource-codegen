@@ -35,11 +35,11 @@ class AstChecker(StdGenerator):
         assert False
 
     def _planned_match_case_names(self, node):
-        target_case = node.relocate(self.target).node
+        target_case = node.value_in(self.target)
         return self._pattern_bound_names(target_case.pattern)
 
     def _choose_match_names(self, node, attr, index, remaining, minimum, maximum):
-        target = node.relocate(self.target).node
+        target = node.value_in(self.target)
         value = getattr(target, attr)
         if index is not None:
             value = value[index]
@@ -50,7 +50,7 @@ class AstChecker(StdGenerator):
     def generate_UnionNodeType(
         self, place, parent_node, info, ast_type_name, depth, stop, context
     ):
-        target = parent_node.relocate(self.target).node
+        target = parent_node.value_in(self.target)
         chosen = type(target).__name__
         # Validate the known choice using the same grammar and rules as generation.
         if (
@@ -62,8 +62,8 @@ class AstChecker(StdGenerator):
         self.generate_impl(place, parent_node, chosen, depth, context)
 
     def attr_length_provider(self, parent_node: NodeRef, context=None):
-        target_parent = parent_node.relocate(self.target)
-        node_type = type(target_parent.node).__name__
+        target_parent = parent_node.value_in(self.target)
+        node_type = type(target_parent).__name__
         same_length = self.same_length()
         lengths: dict = {}
 
@@ -77,7 +77,7 @@ class AstChecker(StdGenerator):
                     length = attr_length(attrs[0], stop)
                     lengths[attr_name] = length
                     return length
-            length = len(getattr(target_parent.node, attr_name))
+            length = len(getattr(target_parent, attr_name))
             minimum, maximum = self.attr_length_bounds(parent_node, attr_name, context)
             if length < minimum or (maximum is not None and length > maximum):
                 raise _InvalidTree()
@@ -89,7 +89,7 @@ class AstChecker(StdGenerator):
     def _should_place_none(self, child_parent_node, quantity, new_node, context=None):
         if "?" not in quantity:
             return False
-        target_is_none = child_parent_node.relocate(self.target).node is None
+        target_is_none = child_parent_node.value_in(self.target) is None
         placement = Placement.NONE if target_is_none else Placement.CHILD
         if placement not in self.allowed_placements(
             child_parent_node, quantity, context
@@ -100,18 +100,18 @@ class AstChecker(StdGenerator):
     def generate_BuiltinNodeType(
         self, place, parent_node, info, ast_type_name, depth, stop, context
     ):
-        target_node = parent_node.relocate(self.target)
+        target_value = parent_node.value_in(self.target)
         # Optional None values are handled by _should_place_none before replay.
         # A constant may itself be None; the other builtin kinds require values.
         if (
             info.kind in ("identifier", "string")
-            and not isinstance(target_node.node, str)
-        ) or (info.kind == "int" and not isinstance(target_node.node, int)):
+            and not isinstance(target_value, str)
+        ) or (info.kind == "int" and not isinstance(target_value, int)):
             raise _InvalidTree()
         choices = self.builtin_choices(parent_node, context)
-        if choices is not None and target_node.node not in choices:
+        if choices is not None and target_value not in choices:
             raise _InvalidTree()
         values = self.builtin_values(parent_node, context)
-        if values is not None and not values.accepts(target_node.node):
+        if values is not None and not values.accepts(target_value):
             raise _InvalidTree()
-        place(target_node.node)
+        place(target_value)

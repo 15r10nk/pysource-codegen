@@ -250,16 +250,16 @@ class NodeRef:
     def new_child(self, value, attr_name, index=None) -> NodeRef:
         return NodeRef(self, attr_name, index, value)
 
-    def relocate(self, tree) -> NodeRef:
+    def value_in(self, tree: ast.AST) -> GeneratedValue:
+        """Read the value at this reference's path in another tree."""
         if self.parent is None:
-            return NodeRef(node=tree)
+            return tree
 
-        parent = self.parent.relocate(tree)
-        child_node = getattr(parent.node, self.parent_attr)
+        parent = self.parent.value_in(tree)
+        value = getattr(parent, self.parent_attr)
         if self.parent_attr_index is not None:
-            child_node = child_node[self.parent_attr_index]
-
-        return parent.new_child(child_node, self.parent_attr, self.parent_attr_index)
+            return value[self.parent_attr_index]
+        return value
 
     def depth(self):
         n = self
