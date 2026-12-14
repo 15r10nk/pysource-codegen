@@ -189,8 +189,10 @@ targets, filters and results follow compiler order (dict value before key).
 Function and class bodies are queued on the enclosing lexical scope. Once that
 scope is complete, declaration resolution exposes its visible bindings and starts
 the queued bodies. Global and nonlocal names are selected there, or validated
-there on replay. Comprehension walrus normalization still runs before resolving
-the declarations of each scope, so their bindings are consistent.
+there on replay. Walrus targets in comprehensions keep their identifier choice
+pending until the iteration targets are known. The compiler-order walk completes
+those names or validates the replayed choice before resolving declarations. An
+iteration name may be reused by multiple for-clauses.
 Function bodies share one FunctionState across shallow context copies. The return
 choice is recorded before its expression, and yield/await choices use the same
 state to exclude invalid asynchronous generator returns. Annotation
@@ -211,8 +213,8 @@ The production subclass.  Contains all the rules that make the generated code co
 - `probability_try` — encodes ~500 lines of AST grammar constraints (scope, f-strings, delete targets, comprehension restrictions, match statements, …).
 - `allowed_placements`, `builtin_choices`, `probability_try` — select and check
   local field constraints, including expression contexts and conversion flags.
-- `_finish_scope` — completes declarations and drains deferred bodies. The
-  comprehension walrus normalizer still runs at this boundary.
+- `_finish_scope` — resolves pending walrus names and declarations, then drains
+  deferred bodies.
 - `same_length` — enforces same-length pairs for `Compare`, `Dict`, `MatchClass`, `MatchMapping`, `arguments`.
 
 ### `AstChecker`  (`_checker.py`)

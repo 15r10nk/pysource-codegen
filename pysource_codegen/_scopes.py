@@ -7,6 +7,7 @@ scope. Body hooks make that boundary explicit without duplicating traversal.
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable, TYPE_CHECKING
 
@@ -120,19 +121,26 @@ def visit_walrus_bindings(
 @dataclass
 class _ComprehensionState:
     bindings: set[str]
-    enabled: bool
+    remaining_target_names: Counter[str]
     target_reads: set[str] = field(default_factory=set)
-    assignments: set[str] = field(default_factory=set)
     completed_assignments: set[str] = field(default_factory=set)
     in_target: bool = False
 
 
-class _WalrusNormalizer(CompilerOrderTransformer):
-    def __init__(self, use: Callable[[bool], bool], allow_target_reads: bool):
-        self.use = use
+class _WalrusTargets(CompilerOrderTransformer):
+    def __init__(
+        self,
+        pending: set[ast.Name],
+        choose: Callable[[Callable[[str], bool]], str],
+        reject: Callable[[str], None],
+        *,
+        allow_target_reads: bool,
+    ) -> None:
+        self.pending = pending
+        self.choose = choose
+        self.reject = reject
         self.allow_target_reads = allow_target_reads
         self.scopes: list[_ComprehensionState] = []
-        self.next_name = 0
 
     def visit_lambda_body(self, node: ast.Lambda):
         enclosing = self.scopes
@@ -143,13 +151,15 @@ class _WalrusNormalizer(CompilerOrderTransformer):
             self.scopes = enclosing
 
     def visit_comprehension_body(self, node):
-        bindings = {
-            name.id
+        names = [
+            name
             for generator in node.generators
             for name in scope_names(generator.target)
-            if isinstance(name.ctx, ast.Store)
-        }
-        state = _ComprehensionState(bindings, self.use(True))
+        ]
+        state = _ComprehensionState(
+            {name.id for name in names if isinstance(name.ctx, ast.Store)},
+            Counter(name.id for name in names),
+        )
         self.scopes.append(state)
         try:
             return super().visit_comprehension_body(node)
@@ -165,60 +175,56 @@ class _WalrusNormalizer(CompilerOrderTransformer):
         finally:
             state.in_target = previous
 
-    def visit_Name(self, node: ast.Name):
-        if not self.scopes or not self.scopes[-1].in_target:
-            return node
-        state = self.scopes[-1]
-        if state.enabled and self.use(node.id in state.assignments):
-            # A prior walrus makes even a read in a later target illegal.
-            # Repair that read directly instead of rescanning earlier filters.
-            while True:
-                replacement = f"_target_{self.next_name}"
-                self.next_name += 1
-                if (
-                    replacement not in state.assignments
-                    and replacement not in state.bindings
-                ):
-                    break
-            node.id = replacement
-        state.target_reads.add(node.id)
+    def visit_Name(self, node: ast.Name) -> ast.Name:
+        if self.scopes and self.scopes[-1].in_target:
+            state = self.scopes[-1]
+            state.remaining_target_names[node.id] -= 1
+            if isinstance(node.ctx, ast.Load):
+                state.target_reads.add(node.id)
         return node
 
-    def visit_NamedExpr(self, node: ast.NamedExpr):
-        if not isinstance(node.target, ast.Name):
+    def visit_NamedExpr(self, node: ast.NamedExpr) -> ast.NamedExpr:
+        state = self.scopes[-1] if self.scopes else None
+        target = node.target
+        if not isinstance(target, ast.Name):
             return self.generic_visit(node)
-        name = node.target.id
-        forbidden = any(
-            scope.enabled
-            and (
-                name in scope.bindings
-                or (
+
+        def allowed(name: str) -> bool:
+            for scope in self.scopes:
+                if name in scope.bindings or (
                     name in scope.target_reads
                     and (
                         not self.allow_target_reads
                         or name in scope.completed_assignments
                     )
-                )
-            )
-            for scope in self.scopes
-        )
-        if self.use(forbidden):
-            return self.visit(node.value) if node.value is not None else None
-        state = self.scopes[-1] if self.scopes else None
+                ):
+                    return False
+            # The compiler registers the walrus before visiting its value.
+            # A subsequent read in this scope's iteration target conflicts.
+            return state is None or state.remaining_target_names[name] == 0
+
+        if target in self.pending:
+            target.id = self.choose(allowed)
+            self.pending.remove(target)
+        elif state is not None and not allowed(target.id):
+            self.reject("Walrus target conflicts with a comprehension target")
+
+        self.visit(node.value)
         if state is not None:
-            # Scope extension precedes the value; DEF_LOCAL is added afterwards.
-            state.assignments.add(name)
-        if node.value is not None:
-            node.value = self.visit(node.value)
-        if state is not None:
-            state.completed_assignments.add(name)
+            state.completed_assignments.add(target.id)
         return node
 
 
-def fix_comprehensions(
-    node: ast.AST, use: Callable[[bool], bool], *, allow_target_reads: bool
-) -> ast.AST:
-    return _WalrusNormalizer(use, allow_target_reads).visit(node)
+def resolve_walrus_targets(
+    node: ast.AST,
+    pending: set[ast.Name],
+    choose: Callable[[Callable[[str], bool]], str],
+    reject: Callable[[str], None],
+    *,
+    allow_target_reads: bool,
+) -> None:
+    _WalrusTargets(pending, choose, reject, allow_target_reads=allow_target_reads).visit(node)
+    assert not pending, "Every pending walrus target must be resolved at scope completion"
 
 
 def annotation_scope(node: NodeRef, attr: str, profile: CompilerProfile) -> bool:

@@ -14,7 +14,7 @@ from ._values import EscapeFreeConstants
 from ._values import PatternValues
 from ._values import Values
 from ._scopes import annotation_scope
-from ._scopes import fix_comprehensions
+from ._scopes import resolve_walrus_targets
 from ._limits import compiler_profile
 from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
@@ -1115,7 +1115,7 @@ class StdGenerator(AstGenerator):
         p_info: tuple[str, str],
         context: Context,
     ) -> float | None:
-        if context.in_comprehension_iter:
+        if context.in_comprehension_iter or context.in_comprehension_target:
             raise Invalid
         if context.in_comprehension and context.in_class_not_function:
             # SyntaxError: assignment expression within a comprehension cannot be used in a class body
@@ -1396,6 +1396,14 @@ class StdGenerator(AstGenerator):
             ctx.function = None
         if (node_type, attr) == ("comprehension", "iter"):
             ctx.in_comprehension_iter = True
+        if node_type == "comprehension" and not (
+            attr == "iter" and node.parent_attr_index == 0
+        ):
+            ctx.in_comprehension_target = attr == "target"
+        elif (node_type in comprehensions and attr != "generators") or (
+            attr == "body" and (is_function_def or node_type == "ClassDef")
+        ):
+            ctx.in_comprehension_target = False
         if node_type == "MatchAs":
             ctx.match_as_has_name = bool(self._remaining_pattern_names(context))
 
@@ -2009,10 +2017,28 @@ class StdGenerator(AstGenerator):
         )
         self._add_match_used_names(context, child_context.match_used_names)
 
-    replay_declaration_names = False
+    replay_names = False
 
     def _choose_declaration_names(self, names: Sequence[str]) -> list[str]:
         return self.rand.sample(names, self.rand.randint(1, min(len(names), 6)))
+
+    def _choose_walrus_name(self, allowed: Callable[[str], bool]) -> str:
+        # Keep the ordinary identifier pool when possible, extending it when
+        # every usual name is taken by iteration targets.
+        candidates = [f"name_{i}" for i in range(6)]
+        available = [name for name in candidates if allowed(name)]
+        if self.use(len(available) != len(candidates)):
+            if not available:
+                index = len(candidates)
+                while not allowed(f"name_{index}"):
+                    index += 1
+                available = [f"name_{index}"]
+            return self.rand.choice(available)
+        return self.rand.choice(candidates)
+
+    @staticmethod
+    def _reject_walrus_name(message: str) -> None:
+        raise Invalid(message)
 
     def generate_field(
         self,
@@ -2022,8 +2048,21 @@ class StdGenerator(AstGenerator):
         generate: Callable[[Context], None],
     ) -> None:
         owner = node.node
+        if (
+            not self.replay_names
+            and attr == "id"
+            and isinstance(owner, ast.Name)
+            and node.parent is not None
+            and node.parent_signature() == ("NamedExpr", "target")
+            and context.in_comprehension_scope
+        ):
+            # Keep the partial tree printable for the template format-spec rule.
+            # The name is not selected until its comprehension targets are known.
+            owner.id = "_pending_walrus"
+            context.scope.walrus_targets.add(owner)
+            return
         if attr == "names" and isinstance(owner, (ast.Global, ast.Nonlocal)):
-            if not self.replay_declaration_names:
+            if not self.replay_names:
                 context.scope.has_pending_declarations = True
                 return
         if attr == "body" and isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -2049,9 +2088,11 @@ class StdGenerator(AstGenerator):
         context: Context,
         owner: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | None = None,
     ) -> ast.AST:
-        # Normalize comprehension bindings before exposing local names to children.
-        tree = fix_comprehensions(tree, self.use, allow_target_reads=py312plus)
         inherited = context.scope
+        resolve_walrus_targets(
+            tree, inherited.walrus_targets, self._choose_walrus_name,
+            self._reject_walrus_name, allow_target_reads=py312plus,
+        )
         is_module_scope = owner is None
         future_annotations = context.future_annotations
         parameters = (

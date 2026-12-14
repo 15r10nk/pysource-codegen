@@ -12,7 +12,7 @@ class _InvalidTree(Exception):
 
 
 class AstChecker(StdGenerator):
-    replay_declaration_names = True
+    replay_names = True
 
     def check(self, tree: ast.AST, print=lambda *a: None) -> bool:
         if not self._has_required_runtime_fields(tree):
