@@ -74,7 +74,7 @@ NodeRef(parent, parent_attr, parent_attr_index, node)
 ```
 
 Key methods:
-- `all_parents()` → `list[tuple[str, str]]` — the ancestor chain as `(NodeTypeName, attr_name)` pairs, used throughout as the `parents` argument.
+- `parent_signature()` — the parent node's type name and the field containing this child.
 - `value_in(tree)` — reads the value at the same path in another tree (used by `AstChecker`).
 - `unknown_attr(attr, index=None)` — create a child ref whose node is not yet known (used during generation before the child is placed).
 - `new_child(value, attr, index=None)` — create a child ref after placement.
@@ -305,7 +305,7 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 
 ## Common Pitfalls
 
-- **`parents` vs `node_ref`** — `parents` is `list[tuple[str, str]]` (the ancestor chain), `node_ref` is the corresponding `NodeRef`.  They must be kept in sync: `node_ref.all_parents() == parents` is asserted in `StdGenerator.probability_try`.  When passing a child `NodeRef` to `generate_impl`, use `node_ref.unknown_attr(attr_name, index)` so the child's `all_parents()` will equal `new_parents`.
+- Use `node_ref.unknown_attr(attr_name, index)` to give `generate_impl` the child's path before its value has been selected.
 
 - **Enumerate order** — `for i, e in enumerate(value)` (not `e, i`).
 

@@ -4,7 +4,6 @@ import ast
 import random
 from dataclasses import dataclass
 from dataclasses import field
-from dataclasses import replace
 from enum import auto
 from enum import Enum
 from functools import partial
@@ -220,30 +219,9 @@ class NodeRef:
             return None
         return NodeRef(self, name, None, value)
 
-    def all_parents(self: NodeRef) -> list[tuple[str, str]]:
-        if self.parent is None:
-            return []
-        else:
-            return self.parent.all_parents() + [
-                self.parent_signature(),
-            ]
-
     def parent_signature(self) -> tuple[str, str]:
         assert self.parent is not None
         return (type(self.parent.node).__name__, self.parent_attr)
-
-    def has_parents(self, parents: list[tuple[str, str]]):
-        if not parents:
-            return True
-        if self.parent is None:
-            return False
-        if parents[-1] == self.parent_signature():
-            return self.parent.has_parents(parents[:-1])
-        return False
-
-    def is_node(self, node):
-        assert self.node is None, self
-        return replace(self, node=node)
 
     def unknown_attr(self, attr, index=None):
         return NodeRef(self, attr, index, None)
@@ -284,12 +262,6 @@ class NodeRef:
         if self.parent_attr_index:
             result += f"[{self.parent_attr_index}]"
         return result
-
-
-def parents_of(node: NodeRef | None) -> list[tuple[str, str]]:
-    if node:
-        return node.all_parents()
-    return []
 
 
 class AstGenerator:
@@ -712,14 +684,11 @@ class AstGenerator:
         place: Callable[[GeneratedValue], NodeRef],
         parent_node: NodeRef,
         ast_type_name: str,
-        depth: int = 0,
-        context: Context = Context(),
+        depth: int,
+        context: Context,
     ) -> None:
         depth += 1
         self.nodes += 1
-
-        # if depth > 100:
-        #     exit()
 
         stop = depth > self.depth_limit or self.nodes > self.node_limit
 
