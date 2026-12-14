@@ -172,11 +172,10 @@ field, including an empty trailing Constant on early Python 3.12. Shared value
 and placement rules preserve this canonical parser shape.
 
 Generated template interpolations use `str=None`, so the unparser derives text
-from the expression even after scope repairs. Replayed interpolations may retain
-explicit text; `context_after` checks that it represents the expression, conversion
-and format spec once all interpolation fields are complete. No text repair is
-needed in `fix_result`. The project's decompiler supports `str=None` even on
-Python 3.14.0, unlike that version's standard-library unparser (CPython #138774).
+from the completed expression. Replayed interpolations may retain explicit
+text, which `context_after` checks against the expression, conversion and format
+spec. The project's decompiler supports `str=None` even on Python 3.14.0, unlike
+that version's standard-library unparser (CPython #138774).
 
 Try nodes generate `finalbody` before `handlers`. Shared list bounds require
 handlers when finally is empty and forbid `else` without handlers. A bare handler

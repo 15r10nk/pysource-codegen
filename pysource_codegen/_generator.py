@@ -335,14 +335,6 @@ class AstGenerator:
     def cnd(self) -> bool:
         return self.rand.choice([True, False])
 
-    def fix_result(self, result: ast.AST) -> ast.AST:
-        """Hook to post-process a generated AST. Accept None during generation.
-
-        Subclasses should override. Default raises NotImplementedError to
-        preserve previous behavior.
-        """
-        raise NotImplementedError
-
     # --- helper stubs so static type checkers know these exist ---
     def probability_try(
         self, parent: NodeRef, child_name: str, context: Context
@@ -425,7 +417,7 @@ class AstGenerator:
         return self.finish_generation(result, context)
 
     def finish_generation(self, result: ast.AST, context: Context) -> ast.AST:
-        return self.fix_result(result)
+        return result
 
     def generate_field(
         self,
