@@ -8,12 +8,12 @@ from pysource_codegen._codegen import is_valid_ast
 SEEDS = tuple(
     seed
     for seed in range(45)
-    if seed not in {1, 2, 3, 6, 8, 17, 23, 24, 30, 34, 41, 42, 43}
+    if seed not in {2, 10, 16, 17, 22, 23, 26, 30, 34, 35, 41, 42, 43}
 )
 LIMITS = {"default": {}, "node_limit_1000": {"node_limit": 1000}}
 
 # Update the version when the seed corpus or timing workload changes.
-version = "3"
+version = "4"
 params = list(LIMITS)
 param_names = ["limits"]
 number = 1

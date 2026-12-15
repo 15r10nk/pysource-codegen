@@ -277,7 +277,7 @@ class StdGenerator(AstGenerator):
                     NodeRef,
                     Context,
                 ],
-                float | None,
+                None,
             ],
         ]
     ]
@@ -734,6 +734,18 @@ class StdGenerator(AstGenerator):
                 (chosen,) = allowed_types
                 if chosen in info.options:
                     return chosen
+        elif (
+            ast_type_name == "expr"
+            and not stop
+            and type(self) is StdGenerator
+            and self.allowed_child_types(child, ast_type_name, context) is None
+        ):
+            # Standard expression candidates have equal weights. A bounded
+            # rejection sampler usually finds one without checking every type.
+            for _ in range(3):
+                chosen = self.rand.choice(info.options)
+                if self.probability(child, chosen, context) > 0:
+                    return chosen
 
         return super().choose_child_type(child, info, ast_type_name, stop, context)
 
@@ -803,11 +815,14 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid("Cannot use this expression in a class annotation scope")
 
+        if child_name == "Expr":
+            # Prefer expression statements. Members of the expr union all have
+            # weight 1, so their selector can use uniform rejection sampling.
+            return 30
+
         child_method = self._child_dispatch.get(child_name)
         if child_method is not None:
-            result = child_method(self, node, par, context)
-            if result is not None:
-                return result
+            child_method(self, node, par, context)
 
         if (
             child_name == "Constant"
@@ -836,27 +851,25 @@ class StdGenerator(AstGenerator):
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if not context.can_await:
             raise Invalid
-        return None
 
     def probability_try_AsyncWith(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if not context.can_await:
             raise Invalid
-        return None
 
     def probability_try_Await(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if not context.can_await:
             raise Invalid
         if context.future_annotations and (
@@ -865,22 +878,13 @@ class StdGenerator(AstGenerator):
             raise Invalid
         if not self._suspension_allowed("Await", context):
             raise Invalid("Async generators cannot return a value")
-        return None
-
-    def probability_try_Expr(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        return 30
 
     def probability_try_FormattedValue(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if type(par.node) is not ast.JoinedStr:
             # TODO: doc says this should be valid, maybe a bug in the python doc
             # see https://github.com/python/cpython/issues/111257
@@ -894,34 +898,31 @@ class StdGenerator(AstGenerator):
             and node.parent_attr_index == par.field_length - 1
         ):
             raise Invalid("This parser requires a trailing format-spec text part")
-        return None
 
     def probability_try_Interpolation(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if sys.version_info >= (3, 14) and type(par.node) is not ast.TemplateStr:
             raise Invalid
-        return None
 
     def probability_try_JoinedStr(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if context.fstring_value_depth > f_string_expr_limit:
             raise Invalid
-        return None
 
     def probability_try_MatchStar(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if sys.version_info < (3, 10):
             raise Invalid
         if not isinstance(par.node, ast.MatchSequence):
@@ -931,42 +932,31 @@ class StdGenerator(AstGenerator):
             raise Invalid
         if len(self._remaining_pattern_names(context)) > 1:
             raise Invalid
-        return None
 
     def probability_try_MatchSingleton(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if self._remaining_pattern_names(context):
             raise Invalid
-        return None
 
     def probability_try_MatchValue(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if self._remaining_pattern_names(context):
             raise Invalid
-        return None
-
-    def probability_try_MatchOr(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        return None
 
     def probability_try_MatchAs(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if (
             not context.allow_irrefutable_pattern
             and not self._remaining_pattern_names(context)
@@ -978,14 +968,13 @@ class StdGenerator(AstGenerator):
             and self._match_or_slot_has_later_alternatives(node, context)
         ):
             raise Invalid
-        return None
 
     def probability_try_NamedExpr(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if context.in_comprehension_iter or context.in_comprehension_target:
             raise Invalid
         if context.in_comprehension and context.in_class_not_function:
@@ -1008,37 +997,34 @@ class StdGenerator(AstGenerator):
             # arg.annotation / returns / AnnAssign.annotation.
             # ClassDef.bases/keywords are still eager, so walrus is allowed there.
             raise Invalid
-        return None
 
     def probability_try_Nonlocal(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if not context.in_function_or_class or self.use(not context.scope.visible):
             raise Invalid
-        return None
 
     def probability_try_Return(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if not context.in_function:
             raise Invalid
         if context.in_trystar_handler:
             # SyntaxError: 'break', 'continue' and 'return' cannot appear in an except* block
             raise Invalid
-        return None
 
     def probability_try_Slice(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         p_info = node.parent_signature()
         if not (
             p_info == ("Subscript", "slice")
@@ -1049,14 +1035,13 @@ class StdGenerator(AstGenerator):
             )
         ):
             raise Invalid
-        return None
 
     def probability_try_Starred(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         p_info = node.parent_signature()
         # py311+: *args can have a TypeVarTuple annotation: def f(*x: *Ts)
         if (
@@ -1064,10 +1049,10 @@ class StdGenerator(AstGenerator):
             and p_info == ("arg", "annotation")
             and par.parent_attr == "vararg"
         ):
-            return None
+            return
         # py3.13+: TypeVarTuple default_value is a Starred expression: def f[*Ts = *int]()
         if py313plus and p_info == ("TypeVarTuple", "default_value"):
-            return None
+            return
         # py3.15+: starred expressions are allowed as comprehension elements
         # (e.g. {*x for x in y}, [*x for x in y], (*x for x in y)) — but NOT
         # in DictComp.key or DictComp.value.
@@ -1076,7 +1061,7 @@ class StdGenerator(AstGenerator):
             ("ListComp", "elt"),
             ("GeneratorExp", "elt"),
         ):
-            return None
+            return
         if p_info not in (
             ("Tuple", "elts"),
             ("Call", "args"),
@@ -1109,14 +1094,13 @@ class StdGenerator(AstGenerator):
             # SyntaxError: can't use starred expression here
             # On py311+ `a[*x,] = y` is valid but `a[*x,]: T` is not.
             raise Invalid
-        return None
 
     def probability_try_Yield(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if not context.in_function:
             raise Invalid
         if context.in_comprehension_scope:
@@ -1135,14 +1119,13 @@ class StdGenerator(AstGenerator):
             raise Invalid
         if not self._suspension_allowed("Yield", context):
             raise Invalid("Async generators cannot return a value")
-        return None
 
     def probability_try_YieldFrom(
         self,
         node: NodeRef,
         par: NodeRef,
         context: Context,
-    ) -> float | None:
+    ) -> None:
         if not context.in_function:
             raise Invalid
         if context.can_await:
@@ -1170,7 +1153,6 @@ class StdGenerator(AstGenerator):
             raise Invalid
         if not self._suspension_allowed("YieldFrom", context):
             raise Invalid("Async generators cannot return a value")
-        return None
 
     def _prepare_pattern_child(
         self,
