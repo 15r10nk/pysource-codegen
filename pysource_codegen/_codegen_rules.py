@@ -1215,6 +1215,11 @@ class StdGenerator(AstGenerator):
     def context_before(
         self, context: Context, node: NodeRef, attr: str, index: int | None
     ) -> Context:
+        # Load, Store and Del are leaves selected from the enclosing target
+        # flags. Generating them does not need a child context or a new scope.
+        if attr == "ctx" and type(self) is StdGenerator:
+            return context
+
         node_type = type(node.node).__name__
         position = (node_type, attr)
         in_annotation_scope = annotation_scope(node, position, compiler_profile)
