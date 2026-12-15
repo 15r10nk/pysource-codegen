@@ -152,10 +152,12 @@ _reserved_bindings = {
 }
 
 
+_single_target_types = frozenset({"Name", "Attribute", "Subscript"})
 _field_child_types = {
     ("JoinedStr", "values"): frozenset({"Constant", "FormattedValue"}),
     ("FormattedValue", "format_spec"): frozenset({"JoinedStr"}),
-    ("AnnAssign", "target"): frozenset({"Name", "Attribute", "Subscript"}),
+    ("AnnAssign", "target"): _single_target_types,
+    ("AugAssign", "target"): _single_target_types,
     ("NamedExpr", "target"): frozenset({"Name"}),
 }
 if py312plus:
@@ -761,6 +763,17 @@ class StdGenerator(AstGenerator):
             raise Invalid("Compiler block limit exceeded")
         if child_name in ("Break", "Continue") and not context.in_loop:
             raise Invalid
+        if (
+            py312plus
+            and not py313plus
+            and (child_name in comprehensions or child_name == "Lambda")
+            and (
+                context.in_typed_func_annotation_in_class
+                or (context.in_type_scope and context.in_class_not_function)
+                or (child_name == "Lambda" and context.in_type_alias_in_class)
+            )
+        ):
+            raise Invalid("Cannot use this expression in a class annotation scope")
 
         child_method = self._child_dispatch.get(child_name)
         if child_method is not None:
@@ -826,24 +839,6 @@ class StdGenerator(AstGenerator):
             raise Invalid("Async generators cannot return a value")
         return None
 
-    def probability_try_DictComp(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        if (
-            py312plus
-            and sys.version_info < (3, 13)
-            and (
-                context.in_typed_func_annotation_in_class
-                or (context.in_type_scope and context.in_class_not_function)
-            )
-        ):
-            # SyntaxError('Cannot use comprehension in annotation scope within class scope')
-            raise Invalid
-        return None
-
     def probability_try_Expr(
         self,
         node: NodeRef,
@@ -873,24 +868,6 @@ class StdGenerator(AstGenerator):
             raise Invalid("This parser requires a trailing format-spec text part")
         return None
 
-    def probability_try_GeneratorExp(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        if (
-            py312plus
-            and sys.version_info < (3, 13)
-            and (
-                context.in_typed_func_annotation_in_class
-                or (context.in_type_scope and context.in_class_not_function)
-            )
-        ):
-            # SyntaxError('Cannot use comprehension in annotation scope within class scope')
-            raise Invalid
-        return None
-
     def probability_try_Interpolation(
         self,
         node: NodeRef,
@@ -908,56 +885,6 @@ class StdGenerator(AstGenerator):
         context: Context,
     ) -> float | None:
         if context.fstring_value_depth > f_string_expr_limit:
-            raise Invalid
-        return None
-
-    def probability_try_Lambda(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        if (
-            py312plus
-            and sys.version_info < (3, 13)
-            and (
-                context.in_type_alias_in_class
-                or context.in_typed_func_annotation_in_class
-                or (context.in_type_scope and context.in_class_not_function)
-            )
-        ):
-            # SyntaxError('Cannot use lambda in annotation scope within class scope')
-            raise Invalid
-        return None
-
-    def probability_try_List(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        if node.parent_signature() in (
-            ("AugAssign", "target"),
-            ("AnnAssign", "target"),
-        ):
-            raise Invalid
-        return None
-
-    def probability_try_ListComp(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        if (
-            py312plus
-            and sys.version_info < (3, 13)
-            and (
-                context.in_typed_func_annotation_in_class
-                or (context.in_type_scope and context.in_class_not_function)
-            )
-        ):
-            # SyntaxError('Cannot use comprehension in annotation scope within class scope')
             raise Invalid
         return None
 
@@ -1078,24 +1005,6 @@ class StdGenerator(AstGenerator):
             raise Invalid
         return None
 
-    def probability_try_SetComp(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        if (
-            py312plus
-            and sys.version_info < (3, 13)
-            and (
-                context.in_typed_func_annotation_in_class
-                or (context.in_type_scope and context.in_class_not_function)
-            )
-        ):
-            # SyntaxError('Cannot use comprehension in annotation scope within class scope')
-            raise Invalid
-        return None
-
     def probability_try_Slice(
         self,
         node: NodeRef,
@@ -1171,19 +1080,6 @@ class StdGenerator(AstGenerator):
         if py311plus and context.in_ann_assign_subscript_slice:
             # SyntaxError: can't use starred expression here
             # On py311+ `a[*x,] = y` is valid but `a[*x,]: T` is not.
-            raise Invalid
-        return None
-
-    def probability_try_Tuple(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        if node.parent_signature() in (
-            ("AugAssign", "target"),
-            ("AnnAssign", "target"),
-        ):
             raise Invalid
         return None
 
