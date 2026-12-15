@@ -11,6 +11,8 @@ from . import _blocks
 from ._declarations import ScopeDeclarations
 from ._values import StringValues
 from ._values import EscapeFreeConstants
+from ._values import FiniteValues
+from ._values import PatternKind
 from ._values import PatternValues
 from ._values import Values
 from ._scopes import annotation_scope
@@ -183,10 +185,12 @@ _pattern_children = {
     ("BinOp", "right"): frozenset({"Constant"}),
 }
 _no_child_types: frozenset[str] = frozenset()
+_pattern_singletons = FiniteValues((None, True, False))
 
 
 def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
     position = node.parent_signature()
+    kind: PatternKind
     key = node
     offset: int | float | complex = 0
     sign = 1
@@ -568,47 +572,45 @@ class StdGenerator(AstGenerator):
                 return (Placement.NONE,)
         return placements
 
-    def builtin_choices(
+    def builtin_values(
         self, child: NodeRef, context: Context
-    ) -> tuple[str | int, ...] | None:
+    ) -> Values[GeneratedValue] | None:
         position = child.parent_signature()
         if position == ("Constant", "kind"):
-            return ("u",)
+            return FiniteValues(("u",))
         if position in (
             ("FormattedValue", "conversion"),
             ("Interpolation", "conversion"),
         ):
-            return (-1, 115, 114, 97)
+            return FiniteValues((-1, 115, 114, 97))
         if position == ("AnnAssign", "simple"):
             assert child.parent is not None
             assert isinstance(child.parent.node, ast.AnnAssign)
-            return (0, 1) if isinstance(child.parent.node.target, ast.Name) else (0,)
+            return FiniteValues(
+                (0, 1) if isinstance(child.parent.node.target, ast.Name) else (0,)
+            )
         if position == ("comprehension", "is_async"):
             choices = _blocks.async_choices(context)
             if len(choices) > 1 and not self._suspension_allowed("Await", context):
-                return (0,)
-            return choices
+                choices = (0,)
+            return FiniteValues(choices)
         if py315plus and position in (("Import", "is_lazy"), ("ImportFrom", "is_lazy")):
             assert child.parent is not None
             node = child.parent.node
             if not context.in_lazy_import:
-                return (0,)
+                return FiniteValues((0,))
             if isinstance(node, ast.ImportFrom) and (
                 _is_future_import(node)
                 or any(alias.name == "*" for alias in node.names)
             ):
-                return (0,)
-            return (0, 1)
-        return None
+                return FiniteValues((0,))
+            return FiniteValues((0, 1))
 
-    def builtin_values(
-        self, child: NodeRef, context: Context
-    ) -> Values[GeneratedValue] | None:
         constant = child.parent
-        if child.parent_signature() == ("MatchSingleton", "value"):
-            return PatternValues("singleton")
+        if position == ("MatchSingleton", "value"):
+            return _pattern_singletons
         if (
-            child.parent_signature() == ("Constant", "value")
+            position == ("Constant", "value")
             and constant is not None
             and context.in_pattern_value
         ):
@@ -639,7 +641,7 @@ class StdGenerator(AstGenerator):
                 allow_escapes=py312plus or context.fstring_value_depth == 0,
             )
         if (
-            child.parent_signature() == ("Constant", "value")
+            position == ("Constant", "value")
             and not py312plus
             and context.fstring_value_depth > 0
         ):

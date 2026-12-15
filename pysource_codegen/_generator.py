@@ -16,6 +16,7 @@ from ._blocks import BlockBudget, ComprehensionBudget
 from .types import BuiltinNodeType
 from .types import NodeType
 from .types import UnionNodeType
+from ._values import sample_constant
 from ._values import Values
 
 # A generated value can be either an AST node or one of the builtin leaf values
@@ -583,12 +584,6 @@ class AstGenerator:
             return options[0]
         return self.rand.choices(options, weights)[0]
 
-    def builtin_choices(
-        self, child: NodeRef, context: Context
-    ) -> tuple[str | int, ...] | None:
-        """Finite allowed leaf values, or None for an unrestricted builtin."""
-        return None
-
     def builtin_values(
         self, child: NodeRef, context: Context
     ) -> Values[GeneratedValue] | None:
@@ -601,11 +596,6 @@ class AstGenerator:
         info: BuiltinNodeType,
         context: Context,
     ) -> None:
-        choices = self.builtin_choices(child, context)
-        if choices is not None and self.use():
-            child.place(choices[0] if len(choices) == 1 else self.rand.choice(choices))
-            return
-
         values = self.builtin_values(child, context)
         if values is not None and self.use():
             value = values.generate(self.rand)
@@ -621,26 +611,7 @@ class AstGenerator:
         elif info.kind == "string":
             result = self.rand.choice(["some text", ""])
         elif info.kind == "constant":
-            result = self.rand.choice(
-                [
-                    None,
-                    b"some bytes",
-                    "some const text",
-                    b"",
-                    "",
-                    "'\"'''\"\"\"{}\\",
-                    b"'\"'''\"\"\"{}\\",
-                    b"\xef\xbb\xbf",  # utf-8
-                    b"\xff\xfe\0\0",  # utf-32
-                    b"\0\0\xfe\xff",  # utf-32be
-                    b"\xff\xfe",  # utf-16
-                    b"\xfe\xff",  # utf-16be
-                    self.rand.randint(0, 20),
-                    self.rand.uniform(0, 20),
-                    True,
-                    False,
-                ]
-            )
+            result = sample_constant(self.rand)
 
         else:
             assert False, "unknown kind: " + info.kind

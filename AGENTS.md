@@ -99,7 +99,6 @@ Abstract base class for generation.  Subclasses override hooks:
 | `min_attr_length(type_name, attr_name)` | Minimum list length for an attribute |
 | `none_allowed(parent, parents)` | Whether a `?`-quantity field may be `None` here |
 | `allowed_placements(child, quantity, context)` | Shared allowed decisions for fields (`Placement.CHILD` or `Placement.NONE`) |
-| `builtin_choices(child, context)` | Shared finite allowed leaf values, or `None` for an unrestricted builtin |
 | `builtin_values(child, context)` | Value domain with `generate(rand)` and `accepts(value)` methods, or `None` for legacy leaf generation |
 | `prepare_node(node, context, attr_length, stop)` | Plan capture-bearing child slots using the chosen list lengths |
 | `context_after(context, child_context, node, attr, index, value)` | Check completed fields and advance shared state without repairing the field |
@@ -128,9 +127,9 @@ the final text slot cannot become impossible to fill.
 `EscapeFreeConstants` selects expression constants directly under the legacy
 pre-3.12 f-string escape policy; the checker applies the same value predicate.
 String and bytes constants are no longer replaced after placement.
-`PatternValues` shares literal-category selection and validation, including exact
-singleton identity and real/imaginary numeric positions. MatchValue and
-MatchSingleton nodes are never converted into one another after generation.
+`FiniteValues` checks both type and value for MatchSingleton literals.
+`PatternValues` checks a literal's category before checking whether its
+effective mapping key is already in use.
 Mapping patterns collect completed literal keys in a per-pattern set. The value
 domain excludes collisions when selecting a direct literal, unary operand or the
 last component of a complex literal. Dynamic attribute keys are left to runtime.
@@ -202,13 +201,13 @@ Import aliases choose `asname` before `name`, so the reserved-name check knows
 which name the import binds. Relative import levels use a shared predicate,
 not a finite choice restriction: valid levels above the random sampling range
 remain accepted by the checker. Lazy-import flags are chosen after the other
-import fields and restricted through `builtin_choices`.
+import fields and restricted through `builtin_values`.
 
 ### `StdGenerator`  (`_codegen_rules.py`)
 
 The production subclass.  Contains all the rules that make the generated code compilable:
 - `probability_try` — encodes ~500 lines of AST grammar constraints (scope, f-strings, delete targets, comprehension restrictions, match statements, …).
-- `allowed_placements`, `builtin_choices`, `probability_try` — select and check
+- `allowed_placements`, `builtin_values`, `probability_try` — select and check
   local field constraints, including expression contexts and conversion flags.
 - `_finish_scope` — resolves pending walrus names and declarations, then drains
   deferred bodies.
@@ -223,7 +222,7 @@ A deterministic checker built on top of `StdGenerator`.  Given an existing `tree
 - `_should_place_none` checks whether the target field is actually `None` and validates that decision against the shared `allowed_placements` rules.
 - `_choose_match_names` reads capture allocations from the target; the inherited `_split_required_match_names` validates them using the same bounds as random generation.
 - `generate_BuiltinNodeType` checks the builtin type and any shared
-  `builtin_choices`/`builtin_values` restrictions before copying the leaf value
+  `builtin_values` restrictions before copying the leaf value
   from the target.
 - Invalid trees (wrong lengths, missing attributes, etc.) surface as `_InvalidTree`, `AttributeError`, or `IndexError` → `check()` returns `False`.
 
@@ -288,7 +287,7 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 
 1. **Grammar constraints** go in `StdGenerator.probability_try` (`_codegen_rules.py`).  `raise Invalid` forbids a child; returning a positive float allows it.  The `inside()` helper checks the ancestor chain.
 
-2. **Local field constraints** use `allowed_placements`, `builtin_choices`, or
+2. **Local field constraints** use `allowed_placements`, `builtin_values`, or
    `probability_try`: generation selects permitted values and the checker checks
    those same rules. Use `context_after` to validate completed fields and update
    shared state.

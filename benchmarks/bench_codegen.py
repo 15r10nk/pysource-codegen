@@ -5,11 +5,15 @@ from pysource_codegen._codegen import generate_ast
 from pysource_codegen._codegen import is_valid_ast
 
 # The excluded seeds can produce nested f-strings outside the decompiler's support.
-SEEDS = tuple(seed for seed in range(38) if seed not in {1, 3, 6, 8, 24, 30})
+SEEDS = tuple(
+    seed
+    for seed in range(45)
+    if seed not in {1, 2, 3, 6, 8, 17, 23, 24, 30, 34, 41, 42, 43}
+)
 LIMITS = {"default": {}, "node_limit_1000": {"node_limit": 1000}}
 
 # Update the version when the seed corpus or timing workload changes.
-version = "2"
+version = "3"
 params = list(LIMITS)
 param_names = ["limits"]
 number = 1

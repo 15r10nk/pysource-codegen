@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from random import Random
+from typing import Generic
+from typing import Literal
 from typing import Protocol
 from typing import TypeVar
 
@@ -17,6 +19,19 @@ class Values(Protocol[T]):
 
 
 # Structural conformance avoids Protocol/dataclass __init__ issues on Python 3.9.7.
+@dataclass(frozen=True)
+class FiniteValues(Generic[T]):
+    choices: tuple[T, ...]
+
+    def generate(self, rand: Random) -> T:
+        return rand.choice(self.choices)
+
+    def accepts(self, value: object) -> bool:
+        return any(
+            type(value) is type(choice) and value == choice for choice in self.choices
+        )
+
+
 @dataclass(frozen=True)
 class StringValues:
     nonempty: bool = False
@@ -46,6 +61,29 @@ class StringValues:
         )
 
 
+_CONSTANT_TEXT = (
+    b"some bytes",
+    "some const text",
+    b"",
+    "",
+    "'\"'''\"\"\"{}\\",
+    b"'\"'''\"\"\"{}\\",
+    b"\xef\xbb\xbf",  # utf-8
+    b"\xff\xfe\0\0",  # utf-32
+    b"\0\0\xfe\xff",  # utf-32be
+    b"\xff\xfe",  # utf-16
+    b"\xfe\xff",  # utf-16be
+)
+
+
+def sample_constant(
+    rand: Random, text: tuple[str | bytes, ...] = _CONSTANT_TEXT
+) -> str | int | float | bytes | bool | None:
+    return rand.choice(
+        [None, *text, rand.randint(0, 20), rand.uniform(0, 20), True, False]
+    )
+
+
 @dataclass(frozen=True)
 class EscapeFreeConstants:
     """Expression constants whose repr needs no pre-PEP-701 f-string escape."""
@@ -55,18 +93,8 @@ class EscapeFreeConstants:
     allow_newlines: bool = False
 
     def generate(self, rand: Random) -> str | int | float | bytes | bool | None:
-        return rand.choice(
-            [
-                None,
-                b"some bytes",
-                "some text",
-                b"",
-                "\n" if self.allow_newlines else "",
-                rand.randint(0, 20),
-                rand.uniform(0, 20),
-                True,
-                False,
-            ]
+        return sample_constant(
+            rand, (b"some bytes", "some text", b"", "\n" if self.allow_newlines else "")
         )
 
     def accepts(self, value: object) -> bool:
@@ -75,11 +103,14 @@ class EscapeFreeConstants:
         return not isinstance(value, (str, bytes)) or "\\" not in repr(value)
 
 
+PatternKind = Literal["real", "imaginary", "number", "literal", "key"]
+
+
 @dataclass(frozen=True)
 class PatternValues:
     """Literal categories of Python's pattern grammar, independent of AST paths."""
 
-    kind: str
+    kind: PatternKind
     excluded: frozenset[object] = frozenset()
     offset: int | float | complex = 0
     sign: int = 1
@@ -100,43 +131,33 @@ class PatternValues:
             return rand.choice(allowed)
         # A long mapping may exhaust the sampling pool. Numeric literals still
         # provide an unbounded choice, including the imaginary part of a BinOp.
-        assert self.kind != "singleton"
         value: int | complex = 0j if self.kind == "imaginary" else 0
         step = 1j if self.kind == "imaginary" else 1
         while not self.accepts(value):
             value += step
         return value
 
-    def accepts(self, value: object) -> bool:
-        singleton = value is None or type(value) is bool
-        if self.kind == "singleton":
-            return singleton
-        real = (
-            type(value) in (int, float)
-            and isinstance(value, (int, float))
-            and value >= 0
-            and (value != 0 or math.copysign(1, value) > 0)
-        )
-        imaginary = (
-            type(value) is complex
-            and isinstance(value, complex)
-            and value.real == 0
-            and value.imag >= 0
-            and math.copysign(1, value.real) > 0
-            and math.copysign(1, value.imag) > 0
-        )
-        if self.kind == "real":
-            allowed = real
-        elif self.kind == "imaginary":
-            allowed = imaginary
-        elif self.kind == "number":
-            allowed = real or imaginary
-        else:
-            allowed = (
-                real or imaginary or type(value) in (str, bytes)
-                or (self.kind == "key" and singleton)
+    def _accepts_literal(self, value: object) -> bool:
+        if type(value) in (int, float) and isinstance(value, (int, float)):
+            return (
+                self.kind != "imaginary"
+                and value >= 0
+                and (value != 0 or math.copysign(1, value) > 0)
             )
-        if not allowed:
+        if type(value) is complex and isinstance(value, complex):
+            return (
+                self.kind != "real"
+                and value.real == 0
+                and value.imag >= 0
+                and math.copysign(1, value.real) > 0
+                and math.copysign(1, value.imag) > 0
+            )
+        if value is None or type(value) is bool:
+            return self.kind == "key"
+        return self.kind in ("literal", "key") and type(value) in (str, bytes)
+
+    def accepts(self, value: object) -> bool:
+        if not self._accepts_literal(value):
             return False
         key = (
             self.offset + self.sign * value
