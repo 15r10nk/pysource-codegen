@@ -311,26 +311,28 @@ def before(
 
 def length_max(node: NodeRef, attr: str, context: Context) -> int | None:
     name = type(node.node).__name__
+    with_items = attr == "items" and name in ("With", "AsyncWith")
+    try_clauses = attr in ("finalbody", "handlers") and name in ("Try", "TryStar")
+    if not (with_items or try_clauses):
+        return None
+
     available = context.blocks.available
     remaining = min(available.blocks, available.handlers)
-    if name in ("With", "AsyncWith") and attr == "items":
+    if with_items:
         return remaining
-    if name in ("Try", "TryStar"):
-        if attr == "finalbody" and remaining < (3 if name == "TryStar" else 1):
-            return 0
-        if attr == "handlers":
-            final = bool(getattr(node.node, "finalbody", ()))
-            required = (
-                2
-                if name == "TryStar"
-                else min(
-                    profile.exception_handler.blocks,
-                    profile.named_exception_handler.blocks,
-                )
+    if attr == "finalbody":
+        required = 3 if name == "TryStar" else 1
+    else:
+        final = bool(getattr(node.node, "finalbody", ()))
+        required = final + (
+            2
+            if name == "TryStar"
+            else min(
+                profile.exception_handler.blocks,
+                profile.named_exception_handler.blocks,
             )
-            if remaining < final + required:
-                return 0
-    return None
+        )
+    return 0 if remaining < required else None
 
 
 def handler_name_allowed(context: Context) -> bool:
