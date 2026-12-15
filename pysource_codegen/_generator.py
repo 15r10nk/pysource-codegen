@@ -479,8 +479,17 @@ class AstGenerator:
         def generate_field(attr_name: str, context: Context) -> None:
             node_type, quantity = info.fields[attr_name]
             optional = "?" in quantity
+            indices: range | tuple[None]
+            if "*" in quantity:
+                setattr(new_result, attr_name, [])
+                length = attr_length(attr_name, stop)
+                node.field_length = length
+                indices = range(length)
+            else:
+                node.field_length = None
+                indices = (None,)
 
-            def generate_child(index: int | None) -> None:
+            for index in indices:
                 child = node.unknown_attr(attr_name, index)
                 child_context = self.context_before(context, node, attr_name, index)
                 if optional and self._should_place_none(child, child_context):
@@ -491,16 +500,6 @@ class AstGenerator:
                 self.context_after(
                     context, child_context, node, attr_name, index, child.node
                 )
-
-            if "*" in quantity:
-                setattr(new_result, attr_name, [])
-                length = attr_length(attr_name, stop)
-                node.field_length = length
-                for index in range(length):
-                    generate_child(index)
-            else:
-                node.field_length = None
-                generate_child(None)
 
         for attr in self.attr_order(ast_type_name, list(info.fields)):
             self.generate_field(
