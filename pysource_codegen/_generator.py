@@ -201,22 +201,22 @@ class Context:
         return new
 
 
-@dataclass
 class NodeRef:
-    parent: NodeRef | None = None
-    parent_attr: str = ""
-    parent_attr_index: int | None = None
-    node: GeneratedValue = None
-    # Selected length of the list field whose children are being generated.
-    field_length: int | None = None
+    __slots__ = ("parent", "parent_attr", "parent_attr_index", "node", "field_length")
 
-    def __getattr__(self, name: str) -> NodeRef | list[NodeRef] | None:
-        value = getattr(self.node, name)
-        if isinstance(value, list):
-            return [NodeRef(self, name, i, n) for i, n in enumerate(value)]
-        if value is None:
-            return None
-        return NodeRef(self, name, None, value)
+    def __init__(
+        self,
+        parent: NodeRef | None = None,
+        parent_attr: str = "",
+        parent_attr_index: int | None = None,
+        node: GeneratedValue = None,
+    ) -> None:
+        self.parent = parent
+        self.parent_attr = parent_attr
+        self.parent_attr_index = parent_attr_index
+        self.node = node
+        # Selected length of the list field currently being generated.
+        self.field_length: int | None = None
 
     def parent_signature(self) -> tuple[str, str]:
         assert self.parent is not None
