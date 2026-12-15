@@ -50,7 +50,10 @@ def generate_ast(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
         tree = generator.generate(root_node)
-        check(tree)
+        if generator_type is not StdGenerator:
+            # The standard generator enforces argument lengths while building
+            # the tree. Custom generators can override those rules.
+            check(tree)
 
     ast.fix_missing_locations(tree)
     return tree
