@@ -1632,10 +1632,24 @@ class StdGenerator(AstGenerator):
         owner: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | None = None,
     ) -> ast.AST:
         inherited = context.scope
-        resolve_walrus_targets(
-            tree, inherited.walrus_targets, self._choose_walrus_name,
-            self._reject_walrus_name, allow_target_reads=py312plus,
-        )
+        if self.replay_names or self.inspect_all_alternatives or inherited.walrus_targets:
+            resolve_walrus_targets(
+                tree,
+                inherited.walrus_targets,
+                self._choose_walrus_name,
+                self._reject_walrus_name,
+                allow_target_reads=py312plus,
+            )
+        # A generated scope without declarations or child bodies has no
+        # declarations to complete and no child that needs its bindings.
+        if (
+            not self.replay_names
+            and not self.inspect_all_alternatives
+            and not inherited.has_pending_declarations
+            and not inherited.bodies
+        ):
+            return tree
+
         is_module_scope = owner is None
         future_annotations = context.future_annotations
         parameters = (
