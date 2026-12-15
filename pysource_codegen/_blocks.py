@@ -207,7 +207,7 @@ def _prepare_scope(name: str, context: Context) -> None:
         plan.loops.append(context.blocks)
 
 
-def prepare(node: NodeRef, context: Context, attr_length, stop: bool) -> bool:
+def prepare(node: NodeRef, context: Context, attr_length) -> bool:
     name = type(node.node).__name__
     minimum = _MINIMUM_BLOCKS.get(name)
     if minimum is None:
@@ -219,9 +219,9 @@ def prepare(node: NodeRef, context: Context, attr_length, stop: bool) -> bool:
     if not context.blocks.require(minimum):
         return False
     if name in ("With", "AsyncWith"):
-        length = attr_length("items", stop)
+        length = attr_length("items")
         return context.blocks.require(BlockCost(length, length))
-    if name == "TryStar" and attr_length("finalbody", stop):
+    if name == "TryStar" and attr_length("finalbody"):
         # Reserve the mandatory except* handler and finally together before a
         # yield in finally can add cleanup costs to the surrounding function.
         return context.blocks.require(BlockCost(3, 3))

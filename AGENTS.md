@@ -99,11 +99,11 @@ Abstract base class for generation.  Subclasses override hooks:
 | `none_allowed(parent, parents)` | Whether a `?`-quantity field may be `None` here |
 | `allowed_placements(child, context)` | Shared allowed decisions for optional fields (`Placement.CHILD` or `Placement.NONE`) |
 | `builtin_values(child, context)` | Value domain with `generate(rand)` and `accepts(value)` methods, or `None` for legacy leaf generation |
-| `prepare_node(node, context, attr_length, stop)` | Plan capture-bearing child slots using the chosen list lengths |
+| `prepare_node(node, context, attr_length)` | Plan capture-bearing child slots using the chosen list lengths |
 | `context_after(context, child_context, child)` | Check completed fields and advance shared state without repairing the field |
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
 | `_should_place_none(child, context)` | Whether to place `None` for an optional field (overridden in `AstChecker`) |
-| `attr_length_provider(parent_node)` | Returns a closure `(attr_name, stop) → int` for list lengths |
+| `choose_list_length(node, attr, context, stop, minimum, maximum)` | Sample a list length or read it from the target during replay. The shared traversal checks bounds and caches one length per linked group. |
 
 Generation dispatches to:
 - `generate_NodeType` — instantiate the node, then recursively generate each field.
@@ -217,7 +217,7 @@ The production subclass.  Contains all the rules that make the generated code co
 A deterministic checker built on top of `StdGenerator`.  Given an existing `tree`, it "generates" by always choosing the same node as the target tree, then checks that the result equals the target.  This verifies that the tree satisfies all `StdGenerator` rules without randomness:
 
 - `probability` returns 1 for the matching type, 0 for everything else.  If the match type has probability 0 according to `StdGenerator`, raises `_InvalidTree`.
-- `attr_length_provider` reads lengths directly from the target tree, enforcing `same_length` constraints.
+- `choose_list_length` reads lengths directly from the target tree. Replay uses the shared length for linked fields and the final comparison checks that all target fields match it.
 - `_should_place_none` checks whether the target field is actually `None` and validates that decision against the shared `allowed_placements` rules.
 - `_choose_match_names` reads capture allocations from the target; the inherited `_split_required_match_names` validates them using the same bounds as random generation.
 - `generate_BuiltinNodeType` checks the builtin type and any shared
@@ -294,7 +294,7 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 3. **Lexical-scope completion** runs in `StdGenerator._finish_scope`. Keep local
    constraints in the shared field and node rules.
 
-4. **List-length constraints** go in `StdGenerator.same_length` (and in `AstChecker.attr_length_provider` which reads them automatically).
+4. **List-length constraints** go in `StdGenerator.attr_length_bounds` and `StdGenerator.same_length`. Use `choose_list_length` for sampling decisions that do not restrict replay.
 
 5. **New AST node types** are discovered from the running interpreter. Add
    grammar or placement rules where the AST schema alone is insufficient.

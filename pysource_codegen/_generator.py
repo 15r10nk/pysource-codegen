@@ -306,7 +306,7 @@ class AstGenerator:
         """
         raise Invalid
 
-    def same_length(self) -> dict[str, list[str]]:
+    def same_length(self) -> dict[str, tuple[str, ...]]:
         return {}
 
     def min_attr_length(self, type_name: str, attr_name: str) -> int:
@@ -372,60 +372,37 @@ class AstGenerator:
     ) -> None:
         generate(context)
 
-    def attr_length_provider(
-        self, parent_node: NodeRef, context: Context | None = None
-    ) -> Callable[[str, bool], int]:
-        ast_type_name = type(parent_node.node).__name__
-        depth = parent_node.depth()
+    def choose_list_length(
+        self,
+        node: NodeRef,
+        attr: str,
+        context: Context,
+        stop: bool,
+        minimum: int,
+        maximum: int | None,
+    ) -> int:
+        if isinstance(node.node, ast.arguments) and attr == "defaults":
+            # Keep every number of trailing positional defaults equally likely.
+            assert maximum is not None
+            return self.rand.randint(minimum, maximum)
+        if stop or maximum == minimum:
+            return minimum
 
-        def sample_length(attr_name: str, stop: bool) -> int:
-            minimum, maximum = self.attr_length_bounds(parent_node, attr_name, context)
-            if maximum is not None and maximum < minimum:
-                raise Invalid("No allowed list length")
-
-            if ast_type_name == "arguments" and attr_name == "defaults":
-                # Keep every number of trailing positional defaults equally likely.
-                assert maximum is not None
-                return self.rand.randint(minimum, maximum)
-            if stop or maximum == minimum:
-                return minimum
-
-            stop_probability = min(0.30 + 0.03 * depth, 0.60)
-            if ast_type_name == "Module" and attr_name == "body":
-                # The module still has 20 statements on average.
-                stop_probability = 1 / 21
-            # Draw the number of additions before the first stop.
-            extra = int(log1p(-self.rand.random()) / log1p(-stop_probability))
-            length = minimum + extra
-            return length if maximum is None else min(length, maximum)
-
-        return self._cache_attr_lengths(ast_type_name, sample_length)
-
-    def _cache_attr_lengths(
-        self, node_type: str, read_length: Callable[[str, bool], int]
-    ) -> Callable[[str, bool], int]:
-        """Use one cached length for all fields in a linked group."""
-        lengths: dict[str, int] = {}
-        linked_fields: list[str] | None = None
-
-        def attr_length(attr_name: str, stop: bool) -> int:
-            nonlocal linked_fields
-            if linked_fields is None:
-                linked_fields = self.same_length().get(node_type, [])
-            if linked_fields and attr_name in linked_fields:
-                attr_name = linked_fields[0]
-            if attr_name not in lengths:
-                lengths[attr_name] = read_length(attr_name, stop)
-            return lengths[attr_name]
-
-        return attr_length
+        if isinstance(node.node, ast.Module) and attr == "body":
+            # The module still has 20 statements on average.
+            stop_probability = 1 / 21
+        else:
+            stop_probability = min(0.30 + 0.03 * node.depth(), 0.60)
+        # Draw the number of additions before the first stop.
+        extra = int(log1p(-self.rand.random()) / log1p(-stop_probability))
+        length = minimum + extra
+        return length if maximum is None else min(length, maximum)
 
     def prepare_node(
         self,
         node: NodeRef,
         context: Context,
-        attr_length: Callable[[str, bool], int],
-        stop: bool,
+        attr_length: Callable[[str], int],
     ) -> None:
         """Plan child constraints once list lengths are available."""
 
@@ -455,15 +432,32 @@ class AstGenerator:
         new_result = info.ast_type.__new__(info.ast_type)
         node.place(new_result)
 
-        read_length: Callable[[str, bool], int] | None = None
+        lengths: dict[str, int] | None = None
+        linked_fields: tuple[str, ...] = ()
 
-        def attr_length(attr_name: str, stop: bool) -> int:
-            nonlocal read_length
-            if read_length is None:
-                read_length = self.attr_length_provider(node, context)
-            return read_length(attr_name, stop)
+        def attr_length(attr: str) -> int:
+            nonlocal lengths, linked_fields
+            if lengths is None:
+                lengths = {}
+                linked_fields = self.same_length().get(ast_type_name, ())
 
-        self.prepare_node(node, context, attr_length, stop)
+            # Linked fields use one length even when a different member is
+            # visited first. Replay compares all fields with the original tree.
+            if attr in linked_fields:
+                attr = linked_fields[0]
+            if attr not in lengths:
+                minimum, maximum = self.attr_length_bounds(node, attr, context)
+                if maximum is not None and maximum < minimum:
+                    raise Invalid("No allowed list length")
+                length = self.choose_list_length(
+                    node, attr, context, stop, minimum, maximum
+                )
+                if length < minimum or (maximum is not None and length > maximum):
+                    raise Invalid(f"Invalid list length for {ast_type_name}.{attr}")
+                lengths[attr] = length
+            return lengths[attr]
+
+        self.prepare_node(node, context, attr_length)
 
         def generate_field(attr_name: str, context: Context) -> None:
             node_type, quantity = info.fields[attr_name]
@@ -471,7 +465,7 @@ class AstGenerator:
             indices: range | tuple[None]
             if "*" in quantity:
                 setattr(new_result, attr_name, [])
-                length = attr_length(attr_name, stop)
+                length = attr_length(attr_name)
                 node.field_length = length
                 indices = range(length)
             else:

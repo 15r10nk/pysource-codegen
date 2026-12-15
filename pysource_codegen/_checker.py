@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import ast
 
 from pysource_codegen._codegen_rules import StdGenerator
@@ -52,20 +54,16 @@ class AstChecker(StdGenerator):
 
         return chosen
 
-    def attr_length_provider(self, parent_node: NodeRef, context=None):
-        target_parent = None
-
-        def read_length(attr_name, _stop):
-            nonlocal target_parent
-            if target_parent is None:
-                target_parent = parent_node.value_in(self.target)
-            length = len(getattr(target_parent, attr_name))
-            minimum, maximum = self.attr_length_bounds(parent_node, attr_name, context)
-            if length < minimum or (maximum is not None and length > maximum):
-                raise _InvalidTree()
-            return length
-
-        return self._cache_attr_lengths(type(parent_node.node).__name__, read_length)
+    def choose_list_length(
+        self,
+        node: NodeRef,
+        attr: str,
+        context: Context,
+        stop: bool,
+        minimum: int,
+        maximum: int | None,
+    ) -> int:
+        return len(getattr(node.value_in(self.target), attr))
 
     def _should_place_none(self, child: NodeRef, context: Context) -> bool:
         target_is_none = child.value_in(self.target) is None

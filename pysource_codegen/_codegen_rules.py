@@ -135,6 +135,23 @@ def _is_generic_annotation(node: NodeRef, position: tuple[str, str]) -> bool:
     ) and bool(getattr(node.node, "type_params", ()))
 
 
+_linked_list_fields: dict[str, tuple[str, ...]] = {
+    "MatchClass": ("kwd_attrs", "kwd_patterns"),
+    "MatchMapping": ("patterns", "keys"),
+    "arguments": ("kw_defaults", "kwonlyargs"),
+    "Compare": ("ops", "comparators"),
+    "Dict": ("keys", "values"),
+}
+
+# Include the representative field for each linked group.
+_capture_list_fields = {
+    ("MatchSequence", "patterns"),
+    ("MatchMapping", "patterns"),
+    ("MatchClass", "patterns"),
+    ("MatchClass", "kwd_attrs"),
+}
+
+
 _reserved_bindings = {
     ("FunctionDef", "name"),
     ("AsyncFunctionDef", "name"),
@@ -417,15 +434,14 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         context: Context,
-        attr_length: Callable[[str, bool], int],
-        stop: bool,
+        attr_length: Callable[[str], int],
     ) -> None:
         node_type = type(node.node).__name__
         if node_type in ("FunctionDef", "AsyncFunctionDef"):
             context.body_function = FunctionState(is_async=node_type == "AsyncFunctionDef")
         if node_type in ("Yield", "YieldFrom", "Await"):
             self._record_suspension(node_type, context)
-        if not _blocks.prepare(node, context, attr_length, stop):
+        if not _blocks.prepare(node, context, attr_length):
             raise Invalid("Compiler block limit exceeded")
         if node_type in ("Call", "ClassDef", "MatchClass"):
             context.keyword_names = set()
@@ -447,7 +463,7 @@ class StdGenerator(AstGenerator):
 
         slots: list[tuple[str, int | None]] = []
         if isinstance(value, ast.MatchOr):
-            context.match_or_pattern_count = attr_length("patterns", stop)
+            context.match_or_pattern_count = attr_length("patterns")
             context.match_or_required_names = self._remaining_pattern_names(context)
         elif isinstance(value, ast.MatchAs):
             slots = [("pattern", None), ("name", None)]
@@ -462,7 +478,7 @@ class StdGenerator(AstGenerator):
                 else ("patterns",)
             )
             for attr in attrs:
-                slots.extend((attr, i) for i in range(attr_length(attr, stop)))
+                slots.extend((attr, i) for i in range(attr_length(attr)))
             if isinstance(value, ast.MatchMapping):
                 slots.append(("rest", None))
         context.match_capture_slots = tuple(slots)
@@ -1730,32 +1746,24 @@ class StdGenerator(AstGenerator):
         inherited.bodies.clear()
         return tree
 
-    def attr_length_provider(
-        self, parent_node: NodeRef, context: Context | None = None
-    ):
-        attr_length = super().attr_length_provider(parent_node, context)
-        node_type = type(parent_node.node).__name__
-        if context is None or node_type not in (
-            "MatchSequence",
-            "MatchMapping",
-            "MatchClass",
+    def choose_list_length(
+        self,
+        node: NodeRef,
+        attr: str,
+        context: Context,
+        stop: bool,
+        minimum: int,
+        maximum: int | None,
+    ) -> int:
+        length = super().choose_list_length(node, attr, context, stop, minimum, maximum)
+        # Reserve a slot for captures when sampling. Replay uses the input
+        # shape because other pattern fields can provide those captures.
+        if length == 0 and (
+            (type(node.node).__name__, attr) in _capture_list_fields
+            and self._remaining_pattern_names(context)
         ):
-            return attr_length
-
-        def wrapped_attr_length(attr_name, stop):
-            length = attr_length(attr_name, stop)
-            if (node_type, attr_name) in (
-                ("MatchSequence", "patterns"),
-                ("MatchMapping", "keys"),
-                ("MatchMapping", "patterns"),
-                ("MatchClass", "patterns"),
-                ("MatchClass", "kwd_attrs"),
-                ("MatchClass", "kwd_patterns"),
-            ) and self._remaining_pattern_names(context):
-                return max(1, length)
-            return length
-
-        return wrapped_attr_length
+            return 1
+        return length
 
     def min_attr_length(self, node_type: str, attr_name: str) -> int:
         default = 1 if attr_name in ("body", "generators") else 0
@@ -1825,14 +1833,8 @@ class StdGenerator(AstGenerator):
             name for name in field_names if name not in first
         ]
 
-    def same_length(self) -> dict[str, list[str]]:
-        return {
-            "MatchClass": ["kwd_attrs", "kwd_patterns"],
-            "MatchMapping": ["patterns", "keys"],
-            "arguments": ["kw_defaults", "kwonlyargs"],
-            "Compare": ["ops", "comparators"],
-            "Dict": ["keys", "values"],
-        }
+    def same_length(self) -> dict[str, tuple[str, ...]]:
+        return _linked_list_fields
 
 
 StdGenerator._child_dispatch = {
