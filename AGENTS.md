@@ -98,12 +98,12 @@ Abstract base class for generation.  Subclasses override hooks:
 | `same_length()` | Declare which attribute pairs must have the same list length (e.g. `Compare.ops` / `Compare.comparators`) |
 | `min_attr_length(type_name, attr_name)` | Minimum list length for an attribute |
 | `none_allowed(parent, parents)` | Whether a `?`-quantity field may be `None` here |
-| `allowed_placements(child, quantity, context)` | Shared allowed decisions for fields (`Placement.CHILD` or `Placement.NONE`) |
+| `allowed_placements(child, context)` | Shared allowed decisions for optional fields (`Placement.CHILD` or `Placement.NONE`) |
 | `builtin_values(child, context)` | Value domain with `generate(rand)` and `accepts(value)` methods, or `None` for legacy leaf generation |
 | `prepare_node(node, context, attr_length, stop)` | Plan capture-bearing child slots using the chosen list lengths |
 | `context_after(context, child_context, node, attr, index, value)` | Check completed fields and advance shared state without repairing the field |
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
-| `_should_place_none(child_node_ref, quantity, context)` | Whether to place `None` for an optional field (overridden in `AstChecker`) |
+| `_should_place_none(child, context)` | Whether to place `None` for an optional field (overridden in `AstChecker`) |
 | `attr_length_provider(parent_node)` | Returns a closure `(attr_name, stop) → int` for list lengths |
 
 Generation dispatches to:

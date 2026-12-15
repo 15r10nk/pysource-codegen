@@ -441,23 +441,15 @@ class AstGenerator:
         """Plan child constraints once list lengths are available."""
 
     def allowed_placements(
-        self,
-        child: NodeRef,
-        quantity: str,
-        context: Context | None = None,
+        self, child: NodeRef, context: Context
     ) -> tuple[Placement, ...]:
-        """Return whether a child value, None, or either may be placed."""
-        if "?" in quantity and self.none_allowed(child):
+        """Return the allowed placements for an optional field."""
+        if self.none_allowed(child):
             return (Placement.CHILD, Placement.NONE)
         return (Placement.CHILD,)
 
-    def _should_place_none(
-        self,
-        child_parent_node: NodeRef,
-        quantity: str,
-        context: Context | None = None,
-    ) -> bool:
-        placements = self.allowed_placements(child_parent_node, quantity, context)
+    def _should_place_none(self, child: NodeRef, context: Context) -> bool:
+        placements = self.allowed_placements(child, context)
         if len(placements) == 1:
             return placements[0] is Placement.NONE
         return self.cnd()
@@ -479,11 +471,12 @@ class AstGenerator:
 
         def generate_field(attr_name: str, context: Context) -> None:
             node_type, quantity = info.fields[attr_name]
+            optional = "?" in quantity
 
             def generate_child(index: int | None) -> None:
                 child = node.unknown_attr(attr_name, index)
                 child_context = self.context_before(context, node, attr_name, index)
-                if self._should_place_none(child, quantity, child_context):
+                if optional and self._should_place_none(child, child_context):
                     child.place(None)
                 else:
                     self.child_selected(child, child_context)

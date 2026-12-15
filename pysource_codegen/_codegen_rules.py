@@ -469,14 +469,9 @@ class StdGenerator(AstGenerator):
         return names
 
     def allowed_placements(
-        self,
-        child: NodeRef,
-        quantity: str,
-        context: Context | None = None,
+        self, child: NodeRef, context: Context
     ) -> tuple[Placement, ...]:
-        placements = super().allowed_placements(child, quantity, context)
-        if "?" not in quantity or context is None:
-            return placements
+        placements = super().allowed_placements(child, context)
         assert child.parent is not None
         parent = child.parent.node
         position = child.parent_signature()

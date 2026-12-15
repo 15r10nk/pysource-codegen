@@ -1,6 +1,7 @@
 import ast
 
 from pysource_codegen._codegen_rules import StdGenerator
+from pysource_codegen._generator import Context
 from pysource_codegen._generator import Invalid
 from pysource_codegen._generator import NodeRef
 from pysource_codegen._generator import Placement
@@ -66,14 +67,10 @@ class AstChecker(StdGenerator):
 
         return self._cache_attr_lengths(type(parent_node.node).__name__, read_length)
 
-    def _should_place_none(self, child_parent_node, quantity, context=None):
-        if "?" not in quantity:
-            return False
-        target_is_none = child_parent_node.value_in(self.target) is None
+    def _should_place_none(self, child: NodeRef, context: Context) -> bool:
+        target_is_none = child.value_in(self.target) is None
         placement = Placement.NONE if target_is_none else Placement.CHILD
-        if placement not in self.allowed_placements(
-            child_parent_node, quantity, context
-        ):
+        if placement not in self.allowed_placements(child, context):
             raise _InvalidTree()
         return target_is_none
 
