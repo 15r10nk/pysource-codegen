@@ -1574,7 +1574,12 @@ class StdGenerator(AstGenerator):
             except (ValueError, TypeError):
                 pass  # Attribute keys are resolved at runtime.
             else:
-                if self.use(key in context.pattern_keys):
+                try:
+                    duplicate = key in context.pattern_keys
+                except TypeError as error:
+                    # The valid-source probe can bypass the key-type rule.
+                    raise Invalid("Unhashable literal key in mapping pattern") from error
+                if self.use(duplicate):
                     raise Invalid("Duplicate literal key in mapping pattern")
                 context.pattern_keys.add(key)
         if not py310plus or not child_context.in_match_case_pattern:
