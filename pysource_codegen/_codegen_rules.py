@@ -427,11 +427,11 @@ class StdGenerator(AstGenerator):
             self._record_suspension(node_type, context)
         if not _blocks.prepare(node, context, attr_length, stop):
             raise Invalid("Compiler block limit exceeded")
-        if type(node.node).__name__ in ("Call", "ClassDef", "MatchClass"):
+        if node_type in ("Call", "ClassDef", "MatchClass"):
             context.keyword_names = set()
         elif isinstance(node.node, ast.arguments):
             context.argument_names = set()
-        if py312plus and type(node.node).__name__ in (
+        if py312plus and node_type in (
             "FunctionDef",
             "AsyncFunctionDef",
             "ClassDef",
@@ -441,6 +441,10 @@ class StdGenerator(AstGenerator):
         if sys.version_info < (3, 10):
             return
         value = node.node
+        if not isinstance(value, ast.pattern):
+            context.match_capture_slots = ()
+            return
+
         slots: list[tuple[str, int | None]] = []
         if isinstance(value, ast.MatchOr):
             context.match_or_pattern_count = attr_length("patterns", stop)
