@@ -173,6 +173,39 @@ _delete_context_types = frozenset({"Del"})
 _store_context_types = frozenset({"Store"})
 _load_context_types = frozenset({"Load"})
 
+_minimum_list_lengths = {
+    ("Module", "body"): 0,
+    ("MatchOr", "patterns"): 2,
+    ("BoolOp", "values"): 2,
+    ("BinOp", "values"): 1,
+    ("Import", "names"): 1,
+    ("ImportFrom", "names"): 1,
+    ("With", "items"): 1,
+    ("AsyncWith", "items"): 1,
+    ("TryStar", "handlers"): 1,
+    ("Delete", "targets"): 1,
+    ("Match", "cases"): 1,
+    ("Set", "elts"): 1,  # An empty set has no set literal syntax.
+    ("Compare", "ops"): 1,
+    ("Compare", "comparators"): 1,
+    ("Assign", "targets"): 1,
+}
+
+# Earlier fields supply information used to constrain later ones.
+_fields_first = {
+    "match_case": ("guard", "pattern", "body"),
+    "alias": ("asname",),
+    "Try": ("finalbody", "handlers", "body", "orelse"),
+    "TryStar": ("finalbody", "handlers", "body", "orelse"),
+    **dict.fromkeys(comprehensions, ("generators",)),
+    "comprehension": ("is_async",),
+    "AnnAssign": ("value",),  # Allows or forbids a starred subscript target.
+    # Generic annotations need the already-selected type parameters.
+    "FunctionDef": ("type_params",),
+    "AsyncFunctionDef": ("type_params",),
+    "ClassDef": ("type_params",),
+}
+
 
 # The expression grammar inside value patterns and mapping keys is deliberately
 # small. Constant values are checked separately by the shared predicate below.
@@ -1725,42 +1758,8 @@ class StdGenerator(AstGenerator):
         return wrapped_attr_length
 
     def min_attr_length(self, node_type: str, attr_name: str) -> int:
-        attr = f"{node_type}.{attr_name}"
-        if node_type == "Module" and attr_name == "body":
-            return 0
-        if attr_name == "body":
-            return 1
-        if node_type == "MatchOr" and attr_name == "patterns":
-            return 2
-        if node_type == "BoolOp" and attr_name == "values":
-            return 2
-        if node_type == "BinOp" and attr_name == "values":
-            return 1
-        if node_type == "Import" and attr_name == "names":
-            return 1
-        if node_type == "ImportFrom" and attr_name == "names":
-            return 1
-        if node_type in ("With", "AsyncWith") and attr_name == "items":
-            return 1
-        if node_type == "TryStar" and attr_name == "handlers":
-            return 1
-        if node_type == "Delete" and attr_name == "targets":
-            return 1
-        if node_type == "Match" and attr_name == "cases":
-            return 1
-        if node_type == "Set" and attr_name == "elts":
-            # An empty set literal does not exist in Python syntax: {} parses as a
-            # dict, so Set.elts must always have at least one element.
-            return 1
-        if node_type == "Compare" and attr_name in ("ops", "comparators"):
-            return 1
-        if attr_name == "generators":
-            return 1
-
-        if attr == "Assign.targets":
-            return 1
-
-        return 0
+        default = 1 if attr_name in ("body", "generators") else 0
+        return _minimum_list_lengths.get((node_type, attr_name), default)
 
     def attr_length_bounds(
         self, node: NodeRef, attr_name: str, context: Context | None
@@ -1819,35 +1818,12 @@ class StdGenerator(AstGenerator):
         return True
 
     def attr_order(self, ast_type_name: str, field_names: list[str]) -> list[str]:
-        if ast_type_name == "match_case":
-            return ["guard", "pattern", "body"]
-        if ast_type_name == "alias":
-            # The imported name binds only when no explicit alias is present.
-            return ["asname"] + [name for name in field_names if name != "asname"]
-        if ast_type_name in ("Try", "TryStar"):
-            return ["finalbody", "handlers", "body", "orelse"]
-        if ast_type_name in comprehensions:
-            return ["generators"] + [name for name in field_names if name != "generators"]
-        if ast_type_name == "comprehension":
-            return ["is_async"] + [name for name in field_names if name != "is_async"]
-        if ast_type_name == "AnnAssign":
-            # Generate 'value' before 'target' so that context_before for
-            # AnnAssign.target can inspect node.node.value and know whether
-            # Starred in a subscript slice is valid (it is when value is not None).
-            result = [n for n in field_names if n != "value"]
-            result.insert(result.index("target"), "value")
-            return result
-        if (
-            ast_type_name in ("FunctionDef", "AsyncFunctionDef", "ClassDef")
-            and "type_params" in field_names
-        ):
-            # Generate 'type_params' before 'args', 'returns', 'bases', 'keywords' so
-            # that context_before for those attrs can inspect node.node.type_params and
-            # know whether comprehensions/lambdas in annotation positions are forbidden
-            # (3.12 only, "Cannot use comprehension/lambda in annotation scope within
-            # class scope").
-            return ["type_params"] + [n for n in field_names if n != "type_params"]
-        return field_names
+        first = _fields_first.get(ast_type_name)
+        if first is None:
+            return field_names
+        return [name for name in first if name in field_names] + [
+            name for name in field_names if name not in first
+        ]
 
     def same_length(self) -> dict[str, list[str]]:
         return {
