@@ -759,6 +759,8 @@ class StdGenerator(AstGenerator):
 
         if not _blocks.allowed(node, child_name, context):
             raise Invalid("Compiler block limit exceeded")
+        if child_name in ("Break", "Continue") and not context.in_loop:
+            raise Invalid
 
         child_method = self._child_dispatch.get(child_name)
         if child_method is not None:
@@ -822,26 +824,6 @@ class StdGenerator(AstGenerator):
             raise Invalid
         if not self._suspension_allowed("Await", context):
             raise Invalid("Async generators cannot return a value")
-        return None
-
-    def probability_try_Break(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        if not context.in_loop:
-            raise Invalid
-        return None
-
-    def probability_try_Continue(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> float | None:
-        if not context.in_loop:
-            raise Invalid
         return None
 
     def probability_try_DictComp(
