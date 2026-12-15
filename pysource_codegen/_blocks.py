@@ -210,13 +210,14 @@ def _prepare_scope(name: str, context: Context) -> None:
 def prepare(node: NodeRef, context: Context, attr_length, stop: bool) -> bool:
     name = type(node.node).__name__
     minimum = _MINIMUM_BLOCKS.get(name)
-    if minimum is not None and not context.blocks.require(minimum):
+    if minimum is None:
+        if name in _CLEANUP_NODES:
+            return _reserve_cleanup(_cleanup_costs(node, name, context), apply=True)
+        _prepare_scope(name, context)
+        return True
+
+    if not context.blocks.require(minimum):
         return False
-    if name in _CLEANUP_NODES and not _reserve_cleanup(
-        _cleanup_costs(node, name, context), apply=True
-    ):
-        return False
-    _prepare_scope(name, context)
     if name in ("With", "AsyncWith"):
         length = attr_length("items", stop)
         return context.blocks.require(BlockCost(length, length))
