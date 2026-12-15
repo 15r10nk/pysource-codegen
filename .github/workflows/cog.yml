@@ -11,6 +11,7 @@ jobs:
       contents: write
       pull-requests: write
 
+    if: ${{ github.repository == '15r10nk/pysource-codegen' || github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     steps:
     - name: Checkout repository
