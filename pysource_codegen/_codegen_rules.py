@@ -406,7 +406,11 @@ class StdGenerator(AstGenerator):
                 state.has_annotation_await = True
 
     def child_selected(self, child: NodeRef, context: Context) -> None:
-        if child.parent_signature() == ("Return", "value") and context.function is not None:
+        if child.parent_attr != "value" or context.function is None:
+            return
+        parent = child.parent
+        assert parent is not None
+        if isinstance(parent.node, ast.Return):
             context.function.has_value_return = True
 
     def prepare_node(
