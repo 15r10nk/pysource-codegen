@@ -466,7 +466,14 @@ class AstGenerator:
         new_result = info.ast_type.__new__(info.ast_type)
         node.place(new_result)
 
-        attr_length = self.attr_length_provider(node, context)
+        read_length: Callable[[str, bool], int] | None = None
+
+        def attr_length(attr_name: str, stop: bool) -> int:
+            nonlocal read_length
+            if read_length is None:
+                read_length = self.attr_length_provider(node, context)
+            return read_length(attr_name, stop)
+
         self.prepare_node(node, context, attr_length, stop)
 
         def generate_field(attr_name: str, context: Context) -> None:

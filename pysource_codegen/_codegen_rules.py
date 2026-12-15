@@ -1702,11 +1702,15 @@ class StdGenerator(AstGenerator):
     ):
         attr_length = super().attr_length_provider(parent_node, context)
         node_type = type(parent_node.node).__name__
+        if context is None or node_type not in (
+            "MatchSequence",
+            "MatchMapping",
+            "MatchClass",
+        ):
+            return attr_length
 
         def wrapped_attr_length(attr_name, stop):
             length = attr_length(attr_name, stop)
-            if context is None or not self._remaining_pattern_names(context):
-                return length
             if (node_type, attr_name) in (
                 ("MatchSequence", "patterns"),
                 ("MatchMapping", "keys"),
@@ -1714,7 +1718,7 @@ class StdGenerator(AstGenerator):
                 ("MatchClass", "patterns"),
                 ("MatchClass", "kwd_attrs"),
                 ("MatchClass", "kwd_patterns"),
-            ):
+            ) and self._remaining_pattern_names(context):
                 return max(1, length)
             return length
 
