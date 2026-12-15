@@ -77,9 +77,7 @@ class AstChecker(StdGenerator):
             raise _InvalidTree()
         return target_is_none
 
-    def generate_BuiltinNodeType(
-        self, child, info, ast_type_name, depth, stop, context
-    ):
+    def generate_BuiltinNodeType(self, child, info, context):
         target_value = child.value_in(self.target)
         # Optional None values are handled by _should_place_none before replay.
         # A constant may itself be None; the other builtin kinds require values.

@@ -95,8 +95,6 @@ class Context:
     in_function: bool = False
     # True inside any function/lambda/class body
     in_function_or_class: bool = False
-    # True inside Try.finalbody / TryStar.finalbody (reset at function boundary)
-    in_finally: bool = False
     # True inside TryStar.handlers (reset at function boundary)
     in_trystar_handler: bool = False
     # True where a lazy import may be placed
@@ -601,12 +599,8 @@ class AstGenerator:
         self,
         child: NodeRef,
         info: BuiltinNodeType,
-        ast_type_name: str,
-        depth: int,
-        stop: bool,
         context: Context,
     ) -> None:
-
         choices = self.builtin_choices(child, context)
         if choices is not None and self.use():
             child.place(choices[0] if len(choices) == 1 else self.rand.choice(choices))
@@ -660,13 +654,15 @@ class AstGenerator:
         depth: int,
         context: Context,
     ) -> None:
-        depth += 1
         self.nodes += 1
-
-        stop = depth > self.depth_limit or self.nodes > self.node_limit
-
         info = get_info(ast_type_name)
+        if isinstance(info, BuiltinNodeType):
+            self.generate_BuiltinNodeType(child, info, context)
+            return
 
-        getattr(self, f"generate_{type(info).__name__}")(
-            child, info, ast_type_name, depth, stop, context
-        )
+        depth += 1
+        stop = depth > self.depth_limit or self.nodes > self.node_limit
+        if isinstance(info, NodeType):
+            self.generate_NodeType(child, info, ast_type_name, depth, stop, context)
+        else:
+            self.generate_UnionNodeType(child, info, ast_type_name, depth, stop, context)

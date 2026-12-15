@@ -23,6 +23,7 @@ from ._limits import template_not_equal_parser_bug
 from ._utils import arguments
 from ._utils import interpolation_text_matches
 from ._utils import unparse
+from .types import BuiltinNodeType
 from .types import UnionNodeType
 from pysource_codegen._generator import AstGenerator
 from pysource_codegen._generator import Context
@@ -43,6 +44,26 @@ py315plus = (3, 15) <= sys.version_info
 
 comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
 _type_parameter_nodes = ("TypeVar", "TypeVarTuple", "ParamSpec")
+
+_comprehension_results = {
+    ("GeneratorExp", "elt"),
+    ("ListComp", "elt"),
+    ("SetComp", "elt"),
+    ("DictComp", "key"),
+    ("DictComp", "value"),
+}
+_return_annotations = {
+    ("arg", "annotation"),
+    ("FunctionDef", "returns"),
+    ("AsyncFunctionDef", "returns"),
+}
+_type_scope_fields = {
+    ("TypeAlias", "value"),
+    ("TypeVar", "bound"),
+    ("TypeVar", "default_value"),
+    ("TypeVarTuple", "default_value"),
+    ("ParamSpec", "default_value"),
+}
 
 
 def _is_format_spec(node: NodeRef) -> bool:
@@ -627,11 +648,8 @@ class StdGenerator(AstGenerator):
 
     def generate_BuiltinNodeType(
         self,
-        child,
-        info,
-        ast_type_name: str,
-        depth: int,
-        stop: bool,
+        child: NodeRef,
+        info: BuiltinNodeType,
         context: Context,
     ) -> None:
         position = child.parent_signature()
@@ -668,7 +686,7 @@ class StdGenerator(AstGenerator):
                 child.place(sorted(remaining)[0])
                 return
             raise Invalid
-        super().generate_BuiltinNodeType(child, info, ast_type_name, depth, stop, context)
+        super().generate_BuiltinNodeType(child, info, context)
 
     def choose_child_type(
         self,
@@ -1246,43 +1264,19 @@ class StdGenerator(AstGenerator):
             raise Invalid("Async generators cannot return a value")
         return None
 
-    def context_before(
-        self, context: Context, node: NodeRef, attr: str, index: int | None
-    ) -> Context:
-        node_type = type(node.node).__name__
-        position = (node_type, attr)
-        in_annotation_scope = annotation_scope(node, position, compiler_profile)
-        is_function_def = node_type in ("FunctionDef", "AsyncFunctionDef", "Lambda")
-        generic_annotation = py312plus and _is_generic_annotation(node, position)
-        ctx = context.copy()
-        if attr == "body" and node_type in ("FunctionDef", "AsyncFunctionDef"):
-            ctx.function = context.body_function
-        elif (
-            (attr == "body" and node_type in ("Lambda", "ClassDef"))
-            or (node_type == "GeneratorExp" and attr != "generators")
-            or (
-                node_type == "comprehension"
-                and node.parent is not None
-                and isinstance(node.parent.node, ast.GeneratorExp)
-                and (attr != "iter" or node.parent_attr_index != 0)
-            )
-            or (context.function is not None and in_annotation_scope)
-        ):
-            ctx.function = None
-        if position == ("comprehension", "iter"):
-            ctx.in_comprehension_iter = True
-        if node_type == "comprehension" and not (
-            attr == "iter" and node.parent_attr_index == 0
-        ):
-            ctx.in_comprehension_target = attr == "target"
-        elif (node_type in comprehensions and attr != "generators") or (
-            attr == "body" and (is_function_def or node_type == "ClassDef")
-        ):
-            ctx.in_comprehension_target = False
+    def _prepare_pattern_child(
+        self,
+        context: Context,
+        ctx: Context,
+        node: NodeRef,
+        position: tuple[str, str],
+        index: int | None,
+    ) -> None:
+        node_type, attr = position
         if node_type == "MatchAs":
             ctx.match_as_has_name = bool(self._remaining_pattern_names(context))
 
-        if py310plus and position == ("match_case", "pattern"):
+        if position == ("match_case", "pattern"):
             owner = node.parent
             last_case = True
             if owner is not None:
@@ -1298,7 +1292,7 @@ class StdGenerator(AstGenerator):
             ctx.match_or_required_names = frozenset()
             ctx.in_match_case_pattern = True
         elif context.in_match_case_pattern:
-            if node_type == "MatchOr" and attr == "patterns":
+            if position == ("MatchOr", "patterns"):
                 ctx.allow_irrefutable_pattern = (
                     context.allow_irrefutable_pattern
                     and index == context.match_or_pattern_count - 1
@@ -1307,13 +1301,10 @@ class StdGenerator(AstGenerator):
                 ctx.match_used_names = frozenset()
                 ctx.in_match_or_pattern = True
                 ctx.match_or_required_names = frozenset()
-                ctx.in_match_case_pattern = True
             elif position == ("MatchClass", "cls"):
                 ctx.match_required_names = frozenset()
                 ctx.match_used_names = frozenset()
-                ctx.in_match_or_pattern = context.in_match_or_pattern
                 ctx.match_or_required_names = frozenset()
-                ctx.in_match_case_pattern = True
             elif node_type in (
                 "MatchAs",
                 "MatchStar",
@@ -1329,66 +1320,90 @@ class StdGenerator(AstGenerator):
                     context, node, attr, index
                 )
                 ctx.match_used_names = frozenset()
-                ctx.in_match_or_pattern = context.in_match_or_pattern
                 ctx.match_or_required_names = frozenset()
-                ctx.in_match_case_pattern = True
 
-        # --- can_await ---
-        # True exactly in child positions where an Await expression can be used.
-        # Besides async function bodies, GeneratorExp has two implicit async-capable
-        # scopes: its elt and the inner comprehension scope (ifs and non-first iter).
-        is_generator_exp_inner_scope = (
-            node_type == "comprehension"
+    def context_before(
+        self, context: Context, node: NodeRef, attr: str, index: int | None
+    ) -> Context:
+        node_type = type(node.node).__name__
+        position = (node_type, attr)
+        in_annotation_scope = annotation_scope(node, position, compiler_profile)
+        is_function_def = node_type in ("FunctionDef", "AsyncFunctionDef", "Lambda")
+        function_body = attr == "body" and is_function_def
+        class_body = position == ("ClassDef", "body")
+        scope_body = function_body or class_body
+        is_comprehension = node_type in comprehensions
+        comprehension_body = is_comprehension and attr != "generators"
+        comprehension_result = position in _comprehension_results
+        comprehension_iter = position == ("comprehension", "iter")
+        # A comprehension evaluates its first iterable in the surrounding scope.
+        inner_clause = node_type == "comprehension" and not (
+            comprehension_iter and node.parent_attr_index == 0
+        )
+        ann_assign_annotation = position == ("AnnAssign", "annotation")
+        return_annotation = position in _return_annotations
+        generic_annotation = py312plus and _is_generic_annotation(node, position)
+        type_scope = generic_annotation or position in _type_scope_fields
+
+        ctx = context.copy()
+        if function_body and node_type != "Lambda":
+            ctx.function = context.body_function
+        elif (
+            scope_body
+            or (node_type == "GeneratorExp" and comprehension_body)
+            or (
+                inner_clause
+                and node.parent is not None
+                and isinstance(node.parent.node, ast.GeneratorExp)
+            )
+            or in_annotation_scope
+        ):
+            ctx.function = None
+
+        if comprehension_iter:
+            ctx.in_comprehension_iter = True
+        if inner_clause:
+            ctx.in_comprehension_target = attr == "target"
+        elif comprehension_body or scope_body:
+            ctx.in_comprehension_target = False
+
+        if py310plus and (
+            position == ("match_case", "pattern")
+            or node_type == "MatchAs"
+            or context.in_match_case_pattern
+        ):
+            self._prepare_pattern_child(context, ctx, node, position, index)
+
+        # Generator expressions can await in the result and in inner clauses.
+        generator_exp_can_await = (
+            inner_clause
             and node.parent is not None
             and type(node.parent.node).__name__ == "GeneratorExp"
             and (
                 attr == "ifs"
                 or (
-                    attr == "iter"
+                    comprehension_iter
                     and node.parent_attr_index is not None
                     and node.parent_attr_index > 0
                 )
             )
         )
-        is_function_annassign_annotation = (
-            not py314plus
-            and context.in_function
-            and position == ("AnnAssign", "annotation")
-        )
+        async_function_body = position == ("AsyncFunctionDef", "body")
         if (
-            position in (
-                ("AsyncFunctionDef", "body"),
-                ("GeneratorExp", "elt"),
-            )
-            or is_generator_exp_inner_scope
-            or is_function_annassign_annotation
+            async_function_body
+            or position == ("GeneratorExp", "elt")
+            or generator_exp_can_await
+            or (ann_assign_annotation and not py314plus and context.in_function)
         ):
             ctx.can_await = True
         elif (
-            generic_annotation
-            or (attr == "body" and node_type in ("FunctionDef", "Lambda", "ClassDef"))
-            or position in (
-                ("TypeAlias", "value"),
-                ("TypeVar", "bound"),
-                ("TypeVar", "default_value"),
-                ("TypeVarTuple", "default_value"),
-                ("ParamSpec", "default_value"),
-            )
+            type_scope
+            or scope_body
+            or (py314plus and (return_annotation or ann_assign_annotation))
+            # Before 3.11 an await inherited only from a generator expression
+            # cannot enter an eager comprehension's implicit function.
             or (
-                py314plus
-                and position in (
-                    ("FunctionDef", "returns"),
-                    ("AsyncFunctionDef", "returns"),
-                    ("arg", "annotation"),
-                    ("AnnAssign", "annotation"),
-                )
-            )
-            # DictComp/SetComp/ListComp each create their own implicit function scope.
-            # If can_await came from GeneratorExp.elt (not from an async function or
-            # a pre-3.14 function AnnAssign.annotation), it must not flow into these
-            # nested scopes on Python <3.11.
-            or (
-                ctx.can_await
+                context.can_await
                 and not context.in_async_context
                 and not context.in_ann_assign_annotation
                 and not context.in_comprehension_in_ann_assign_annotation
@@ -1398,68 +1413,30 @@ class StdGenerator(AstGenerator):
         ):
             ctx.can_await = False
 
-        # --- in_async_context (stricter: only AsyncFunctionDef.body activates) ---
-        if node_type == "AsyncFunctionDef" and attr == "body":
+        if async_function_body:
             ctx.in_async_context = True
-        elif generic_annotation or node_type in (
-            "FunctionDef", "Lambda", "ClassDef", "TypeAlias"
+        elif (
+            type_scope
+            or return_annotation
+            or (py314plus and ann_assign_annotation)
+            or node_type in ("FunctionDef", "Lambda", "ClassDef", "TypeAlias")
+            or (not py311plus and is_comprehension)
         ):
-            ctx.in_async_context = False
-        elif position in (
-            ("AsyncFunctionDef", "returns"),
-            ("arg", "annotation"),
-            ("TypeVar", "bound"),
-            ("TypeVar", "default_value"),
-            ("TypeVarTuple", "default_value"),
-            ("ParamSpec", "default_value"),
-        ):
-            ctx.in_async_context = False
-        elif py314plus and position == ("AnnAssign", "annotation"):
-            # PEP 649 (3.14+): AnnAssign.annotation is a lazy code object,
-            # not evaluated in the surrounding async scope.
-            ctx.in_async_context = False
-        elif not py311plus and node_type in comprehensions:
             ctx.in_async_context = False
 
-        # Loop jumps cannot cross an except* boundary. Loops inside the handler
-        # establish their own valid break/continue targets.
+        # Loop jumps cannot cross an except* handler or a new lexical scope.
         if attr == "body" and node_type in ("For", "While", "AsyncFor"):
             ctx.in_loop = True
-        elif position == ("TryStar", "handlers"):
-            ctx.in_loop = False
-        elif attr == "body" and node_type in (
-            "FunctionDef",
-            "Lambda",
-            "AsyncFunctionDef",
-            "ClassDef",
-        ):
+        elif scope_body or position == ("TryStar", "handlers"):
             ctx.in_loop = False
 
-        # --- in_function: inside FunctionDef/AsyncFunctionDef/Lambda body, reset at ClassDef.body ---
-        if attr == "body" and is_function_def:
-            ctx.in_function = True
-        elif attr == "body" and node_type == "ClassDef":
-            ctx.in_function = False
-
-        # --- in_function_or_class: inside any function/lambda/class body ---
-        if attr == "body" and node_type in (
-            "FunctionDef",
-            "AsyncFunctionDef",
-            "Lambda",
-            "ClassDef",
-        ):
+        if scope_body:
+            ctx.in_function = function_body
             ctx.in_function_or_class = True
-
-        # --- in_finally: inside Try.finalbody / TryStar.finalbody, reset at function boundary ---
-        if attr == "finalbody" and node_type in ("Try", "TryStar"):
-            ctx.in_finally = True
-        elif attr == "body" and is_function_def:
-            ctx.in_finally = False
-
-        # --- in_trystar_handler: inside TryStar.handlers, reset at function boundary ---
-        if attr == "handlers" and node_type == "TryStar":
+            ctx.in_class_not_function = class_body
+        if position == ("TryStar", "handlers"):
             ctx.in_trystar_handler = True
-        elif attr == "body" and is_function_def:
+        elif function_body:
             ctx.in_trystar_handler = False
 
         # Pattern expressions contain only attributes and numeric literals.
@@ -1471,118 +1448,40 @@ class StdGenerator(AstGenerator):
             ctx.in_match_class_cls and node_type == "Attribute" and attr == "value"
         )
 
-        # --- in_comprehension: inside any comprehension node ---
-        if node_type in comprehensions:
+        if is_comprehension:
             ctx.in_comprehension = True
-        elif attr == "body" and (is_function_def or node_type == "ClassDef"):
-            # Defaults and annotations are evaluated in the enclosing context.
+        elif scope_body:
             ctx.in_comprehension = False
-
-        if node_type in comprehensions and attr != "generators":
+        if comprehension_body or inner_clause:
             ctx.in_comprehension_scope = True
-        elif node_type == "comprehension" and not (
-            attr == "iter" and node.parent_attr_index == 0
-        ):
-            ctx.in_comprehension_scope = True
-        elif attr == "body" and (is_function_def or node_type == "ClassDef"):
+        elif scope_body:
             ctx.in_comprehension_scope = False
 
-        # --- in_class_not_function: inside ClassDef.body but not nested function/lambda ---
-        # Note: only clear on .body entry, not on decorator_list/args/returns which are
-        # evaluated in the outer (class) scope, not the function scope.
-        if attr == "body" and node_type == "ClassDef":
-            ctx.in_class_not_function = True
-        elif attr == "body" and is_function_def:
-            ctx.in_class_not_function = False
-
-        # --- in_ann_assign_annotation: inside AnnAssign.annotation ---
-        if node_type == "AnnAssign" and attr == "annotation":
+        if ann_assign_annotation:
             ctx.in_ann_assign_annotation = True
-        elif position in (
-            ("GeneratorExp", "elt"),
-            ("ListComp", "elt"),
-            ("SetComp", "elt"),
-            ("DictComp", "key"),
-            ("DictComp", "value"),
-        ) or (
-            attr == "body"
-            and node_type
-            in (
-                "FunctionDef",
-                "AsyncFunctionDef",
-                "Lambda",
-            )
-        ):
+        elif comprehension_result or function_body:
             ctx.in_ann_assign_annotation = False
 
-        # --- in_type_alias_in_class: inside TypeAlias.value when also inside ClassDef.body ---
-        if node_type == "TypeAlias" and attr == "value" and ctx.in_class_not_function:
+        if position == ("TypeAlias", "value") and ctx.in_class_not_function:
             ctx.in_type_alias_in_class = True
         elif is_function_def:
             ctx.in_type_alias_in_class = False
 
-        # --- in_typed_func_annotation_in_class: inside the annotation scope (returns /
-        #     arg.annotation, bases, keywords) of a type-parameterized function or class
-        #     inside a ClassDef.  Covers:
-        #       - FunctionDef/AsyncFunctionDef.returns when the function has type_params
-        #       - arg.annotation when the enclosing function has type_params
-        #       - ClassDef.bases / ClassDef.keywords when the class has type_params
-        #     Requires attr_order to generate type_params first so node.node.type_params
-        #     is already populated when we visit those attrs.
-        #     On 3.12 (not 3.13+), comprehensions and lambdas in these positions raise
-        #     SyntaxError ("Cannot use comprehension/lambda in annotation scope within
-        #     class scope").  See also: in_type_scope + in_class_not_function (covers
-        #     TypeAlias.value and TypeVar.bound/default_value in class scope).
-        #     Cleared at function/lambda/class body and comprehension elt/key/value
-        #     boundaries (same clearing points as in_annotation_return_scope). ---
-        if (
-            position in (
-                ("FunctionDef", "returns"),
-                ("AsyncFunctionDef", "returns"),
-            )
-            and ctx.in_class_not_function
-            and getattr(node.node, "type_params", [])
+        # Python 3.12 restricts lambdas and comprehensions in generic
+        # annotations in a class. A non-generic argument annotation resets the
+        # inherited restriction, even when the class scope is unchanged.
+        if ctx.in_class_not_function and (
+            generic_annotation or position == ("arg", "annotation")
         ):
-            ctx.in_typed_func_annotation_in_class = True
-        elif (
-            position in (
-                ("ClassDef", "bases"),
-                ("ClassDef", "keywords"),
-            )
-            and ctx.in_class_not_function
-            and getattr(node.node, "type_params", [])
-        ):
-            ctx.in_typed_func_annotation_in_class = True
-        elif position == ("arg", "annotation") and ctx.in_class_not_function:
-            # node.parent = arguments NodeRef, node.parent.parent = FunctionDef NodeRef.
-            # attr_order guarantees type_params is generated before args, so
-            # node.parent.parent.node.type_params is already populated here.
-            parent = node.parent
-            func_node = (
-                parent.parent.node
-                if parent is not None and parent.parent is not None
-                else None
-            )
-            ctx.in_typed_func_annotation_in_class = bool(
-                func_node is not None and getattr(func_node, "type_params", [])
-            )
-        elif position in (
-            ("GeneratorExp", "elt"),
-            ("ListComp", "elt"),
-            ("SetComp", "elt"),
-            ("DictComp", "key"),
-            ("DictComp", "value"),
-        ) or (
-            attr == "body"
-            and node_type in ("FunctionDef", "AsyncFunctionDef", "Lambda", "ClassDef")
-        ):
+            ctx.in_typed_func_annotation_in_class = generic_annotation
+        elif comprehension_result or scope_body:
             ctx.in_typed_func_annotation_in_class = False
 
-        ctx.in_ann_assign_target = node_type == "AnnAssign" and attr == "target"
+        ctx.in_ann_assign_target = position == ("AnnAssign", "target")
         # Since attr_order generates AnnAssign.value before AnnAssign.target,
         # node.node.value is already set at this point.  Capture it so the
         # subscript-slice check below can allow Starred when value is present.
-        if node_type == "AnnAssign" and attr == "target":
+        if ctx.in_ann_assign_target:
             ctx.ann_assign_has_value = getattr(node.node, "value", None) is not None
 
         # --- in_ann_assign_subscript_slice: inside the slice of a Subscript that is
@@ -1618,51 +1517,22 @@ class StdGenerator(AstGenerator):
         ):
             ctx.in_lazy_import = False
 
-        # Type scopes also include generic function annotations and class bases.
-        if generic_annotation or position in (
-            ("TypeAlias", "value"),
-            ("TypeVar", "bound"),
-            # py3.13+: default_value has the same walrus/yield/await restrictions
-            ("TypeVar", "default_value"),
-            ("TypeVarTuple", "default_value"),
-            ("ParamSpec", "default_value"),
-        ):
+        if type_scope:
             ctx.in_type_scope = True
-        elif position == ("GeneratorExp", "elt") or (
-            attr == "body"
-            and node_type
-            in (
-                "FunctionDef",
-                "AsyncFunctionDef",
-                "Lambda",
-                "ClassDef",
-            )
-        ):
+        elif scope_body or position == ("GeneratorExp", "elt"):
             ctx.in_type_scope = False
 
-        # --- in_comprehension_in_type_scope: inside a comprehension that is nested inside a
-        #     type scope (without an intervening function/class boundary).
-        #     Walrus (:=) escapes comprehension scopes to the nearest enclosing non-comprehension
-        #     scope; if that scope is a type scope (no function frame), it is a SyntaxError.
-        #     Unlike in_type_scope, this flag is NOT cleared when entering GeneratorExp.elt,
-        #     because walrus would still try to escape to the outer type scope.
-        #     It IS cleared at function/lambda/class body boundaries. ---
-        if node_type in comprehensions and (
+        # Comprehension walruses can escape to the enclosing type scope.
+        if is_comprehension and (
             context.in_type_scope or context.in_comprehension_in_type_scope
         ):
             ctx.in_comprehension_in_type_scope = True
-        elif attr == "body" and (is_function_def or node_type == "ClassDef"):
-            # Defaults are evaluated in the surrounding comprehension/type scope.
+        elif scope_body:
             ctx.in_comprehension_in_type_scope = False
 
-        # --- in_comprehension_in_ann_assign_annotation: inside a SetComp/ListComp/DictComp
-        #     nested inside AnnAssign.annotation (without an intervening function/class/
-        #     GeneratorExp boundary).  On py314+ the annotation is a non-async code object,
-        #     so await inside a set/list/dict comprehension there raises "asynchronous
-        #     comprehension outside of an asynchronous function".
-        #     GeneratorExp is excluded: (await x for x in y) is an async generator
-        #     expression, valid to create in any context (it is lazy). ---
-        if node_type in ("SetComp", "ListComp", "DictComp") and (
+        # Since 3.14 eager comprehensions in an annotated assignment run in a
+        # non-async code object. Generator expressions have their own scope.
+        if is_comprehension and node_type != "GeneratorExp" and (
             context.in_ann_assign_annotation
             or context.in_comprehension_in_ann_assign_annotation
         ):
@@ -1670,33 +1540,9 @@ class StdGenerator(AstGenerator):
         elif is_function_def or node_type in ("ClassDef", "GeneratorExp"):
             ctx.in_comprehension_in_ann_assign_annotation = False
 
-        # --- in_annotation_return_scope: the three positions
-        #     that PEP 649 (3.14+) makes lazily-evaluated code objects: arg.annotation,
-        #     FunctionDef.returns, AsyncFunctionDef.returns.  The walrus operator := becomes a
-        #     SyntaxError specifically in these positions in 3.14+, while it is still valid in
-        #     ClassDef.bases/keywords (eagerly evaluated) even though those are also annotation scopes. ---
-        if position in (
-            ("arg", "annotation"),
-            ("FunctionDef", "returns"),
-            ("AsyncFunctionDef", "returns"),
-        ):
+        if return_annotation:
             ctx.in_annotation_return_scope = True
-        elif position in (
-            ("GeneratorExp", "elt"),
-            ("ListComp", "elt"),
-            ("SetComp", "elt"),
-            ("DictComp", "key"),
-            ("DictComp", "value"),
-        ) or (
-            attr == "body"
-            and node_type
-            in (
-                "FunctionDef",
-                "AsyncFunctionDef",
-                "Lambda",
-                "ClassDef",
-            )
-        ):
+        elif comprehension_result or scope_body:
             ctx.in_annotation_return_scope = False
 
         # A new literal starts its own format-spec nesting count. Empty or
