@@ -502,18 +502,6 @@ class AstGenerator:
             return 0
         return self.probability(node, child_name, context)
 
-    def generate_UnionNodeType(
-        self,
-        child: NodeRef,
-        info: UnionNodeType,
-        ast_type_name: str,
-        depth: int,
-        stop: bool,
-        context: Context,
-    ) -> None:
-        chosen = self.choose_child_type(child, info, ast_type_name, stop, context)
-        self.generate_impl(child, chosen, depth, context)
-
     def choose_child_type(
         self,
         child: NodeRef,
@@ -605,15 +593,20 @@ class AstGenerator:
         depth: int,
         context: Context,
     ) -> None:
-        self.nodes += 1
-        info = get_info(ast_type_name)
-        if isinstance(info, BuiltinNodeType):
-            self.generate_BuiltinNodeType(child, info, context)
-            return
+        while True:
+            self.nodes += 1
+            info = get_info(ast_type_name)
+            if isinstance(info, BuiltinNodeType):
+                self.generate_BuiltinNodeType(child, info, context)
+                return
 
-        depth += 1
-        stop = depth > self.depth_limit or self.nodes > self.node_limit
-        if isinstance(info, NodeType):
-            self.generate_NodeType(child, info, ast_type_name, depth, stop, context)
-        else:
-            self.generate_UnionNodeType(child, info, ast_type_name, depth, stop, context)
+            depth += 1
+            stop = depth > self.depth_limit or self.nodes > self.node_limit
+            if isinstance(info, NodeType):
+                self.generate_NodeType(child, info, ast_type_name, depth, stop, context)
+                return
+
+            # A union and its selected type each count toward the growth limits.
+            ast_type_name = self.choose_child_type(
+                child, info, ast_type_name, stop, context
+            )

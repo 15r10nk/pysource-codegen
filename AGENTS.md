@@ -105,11 +105,16 @@ Abstract base class for generation.  Subclasses override hooks:
 | `_should_place_none(child, context)` | Whether to place `None` for an optional field (overridden in `AstChecker`) |
 | `choose_list_length(node, attr, context, stop, minimum, maximum)` | Sample a list length or read it from the target during replay. The shared traversal checks bounds and caches one length per linked group. |
 
-Generation dispatches to:
+For unions, `generate_impl` resolves the type through `choose_child_type` before
+dispatching to the concrete node or builtin value. A union and its selected
+type each consume a step of the growth budget. The default selector uses
+weighted random choice (`rand.choices`) when multiple candidates are allowed.
+At the growth limit, preferred terminal types are checked first. Probe
+generators set `inspect_all_alternatives = True` to retain the complete
+alternative search.
+
+Generation then dispatches to:
 - `generate_NodeType` — instantiate the node, then recursively generate each field.
-- `generate_UnionNodeType` — generate the concrete type returned by `choose_child_type`. The default selector uses weighted random choice (`rand.choices`) when multiple candidates are allowed.
-  At the growth limit, preferred terminal types are checked first. Probe generators
-  set `inspect_all_alternatives = True` to retain the complete alternative search.
 - `generate_BuiltinNodeType` — produce a leaf value (identifier, int, string, or constant).
 
 `Values` separates leaf generation from validation. The generator calls
