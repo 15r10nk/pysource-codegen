@@ -225,9 +225,6 @@ class NodeRef:
     def unknown_attr(self, attr, index=None):
         return NodeRef(self, attr, index, None)
 
-    def new_child(self, value, attr_name, index=None) -> NodeRef:
-        return NodeRef(self, attr_name, index, value)
-
     def place(self, value: GeneratedValue) -> None:
         """Store a value at this reference before generating its children."""
         if self.parent is not None:
@@ -335,22 +332,14 @@ class AstGenerator:
         except Invalid:
             return 0
 
-    def context_before(
-        self, context: Context, node: NodeRef, attr: str, index: int | None
-    ) -> Context:
+    def context_before(self, context: Context, child: NodeRef) -> Context:
         return context
 
     def child_selected(self, child: NodeRef, context: Context) -> None:
         """Record a nonempty field choice before visiting its contents."""
 
     def context_after(
-        self,
-        context: Context,
-        child_context: Context,
-        node: NodeRef,
-        attr: str,
-        index: int | None,
-        value: GeneratedValue,
+        self, context: Context, child_context: Context, child: NodeRef
     ) -> None:
         return None
 
@@ -491,15 +480,13 @@ class AstGenerator:
 
             for index in indices:
                 child = node.unknown_attr(attr_name, index)
-                child_context = self.context_before(context, node, attr_name, index)
+                child_context = self.context_before(context, child)
                 if optional and self._should_place_none(child, child_context):
                     child.place(None)
                 else:
                     self.child_selected(child, child_context)
                     self.generate_impl(child, node_type, depth, child_context)
-                self.context_after(
-                    context, child_context, node, attr_name, index, child.node
-                )
+                self.context_after(context, child_context, child)
 
         for attr in self.attr_order(ast_type_name, list(info.fields)):
             self.generate_field(

@@ -4,6 +4,7 @@ import __future__
 import ast
 import sys
 from collections.abc import Iterable, Sequence
+from typing import Any
 from typing import Callable
 from typing import ClassVar
 
@@ -1212,14 +1213,16 @@ class StdGenerator(AstGenerator):
                 ctx.match_used_names = frozenset()
                 ctx.match_or_required_names = frozenset()
 
-    def context_before(
-        self, context: Context, node: NodeRef, attr: str, index: int | None
-    ) -> Context:
+    def context_before(self, context: Context, child: NodeRef) -> Context:
+        attr = child.parent_attr
         # Load, Store and Del are leaves selected from the enclosing target
         # flags. Generating them does not need a child context or a new scope.
         if attr == "ctx" and type(self) is StdGenerator:
             return context
 
+        node = child.parent
+        assert node is not None
+        index = child.parent_attr_index
         node_type = type(node.node).__name__
         position = (node_type, attr)
         in_annotation_scope = annotation_scope(node, position, compiler_profile)
@@ -1477,69 +1480,71 @@ class StdGenerator(AstGenerator):
         return ctx
 
     def context_after(
-        self,
-        context: Context,
-        child_context: Context,
-        node: NodeRef,
-        attr: str,
-        index: int | None,
-        value,
+        self, context: Context, child_context: Context, child: NodeRef
     ) -> None:
+        attr = child.parent_attr
+        if attr == "ctx" and child_context is context:
+            return
+
+        node = child.parent
+        assert node is not None
+        parent = node.node
+        value: Any = child.node
         if (
-            sys.version_info >= (3, 14)
-            and isinstance(node.node, ast.Interpolation)
-            and attr == "format_spec"
-            and self.use(node.node.str is not None)
-            and not interpolation_text_matches(node.node)
+            attr == "format_spec"
+            and py314plus
+            and isinstance(parent, ast.Interpolation)
+            and self.use(parent.str is not None)
+            and not interpolation_text_matches(parent)
         ):
             raise Invalid("Interpolation text does not match its expression")
         if attr in ("arg", "name", "kwd_attrs") and value is not None:
-            used_names = _identifier_names((type(node.node).__name__, attr), context)
+            used_names = _identifier_names((type(parent).__name__, attr), context)
             if used_names is not None:
                 if value in used_names:
                     raise Invalid("Duplicate parameter, keyword or pattern attribute")
                 used_names.add(value)
         if py313plus and attr == "type_params" and value.default_value is not None:
             context.type_parameters.default_seen = True
-        if isinstance(node.node, ast.ImportFrom) and attr == "level":
-            if not _import_level_allowed(node.node, value):
+        if attr == "level" and isinstance(parent, ast.ImportFrom):
+            if not _import_level_allowed(parent, value):
                 raise Invalid("Invalid relative import level")
             if self.use(
-                _is_future_import(node.node) and not _future_import_allowed(node)
+                _is_future_import(parent) and not _future_import_allowed(node)
             ):
                 raise Invalid("Invalid future import position or feature")
         if value == "__debug__":
-            forbidden = (type(node.node).__name__, attr) in _reserved_bindings
-            if isinstance(node.node, (ast.Name, ast.Attribute)) and attr in (
+            forbidden = (type(parent).__name__, attr) in _reserved_bindings
+            if isinstance(parent, (ast.Name, ast.Attribute)) and attr in (
                 "id", "attr"
             ):
                 forbidden = context.in_store_target or (
                     context.in_delete_target
-                    and (py314plus or (py310plus and isinstance(node.node, ast.Name)))
+                    and (py314plus or (py310plus and isinstance(parent, ast.Name)))
                 )
             if self.use(forbidden):
                 raise Invalid("Cannot bind __debug__ at this position")
         if (
-            isinstance(node.node, ast.alias)
-            and attr == "name"
-            and node.node.asname is None
+            attr == "name"
+            and isinstance(parent, ast.alias)
+            and parent.asname is None
             and self.use(value.split(".")[0] == "__debug__")
         ):
             raise Invalid("Import binds __debug__ without an alias")
         if (
-            py310plus
-            and isinstance(node.node, ast.Module)
-            and attr == "body"
+            attr == "body"
+            and py310plus
+            and isinstance(parent, ast.Module)
             and isinstance(value, ast.ImportFrom)
             and _is_future_import(value)
             and any(alias.name == "annotations" for alias in value.names)
         ):
             context.future_annotations = True
-        if type(node.node).__name__ == "comprehension" and attr == "is_async" and value:
+        if attr == "is_async" and value and isinstance(parent, ast.comprehension):
             self._record_suspension("Await", child_context)
             if not _blocks.async_loop(context):
                 raise Invalid("Compiler block limit exceeded")
-        if type(node.node).__name__ == "MatchMapping" and attr == "keys":
+        if attr == "keys" and type(parent).__name__ == "MatchMapping":
             try:
                 key = ast.literal_eval(value)
             except (ValueError, TypeError):
@@ -1551,19 +1556,19 @@ class StdGenerator(AstGenerator):
         if not py310plus or not child_context.in_match_case_pattern:
             return
 
-        if self._is_match_binding_identifier(node.new_child(value, attr, index)):
+        if self._is_match_binding_identifier(child):
             if value is None:
                 return
             if value not in child_context.match_required_names:
                 raise Invalid(
-                    f"{type(node.node).__name__}.{attr}={value!r} not in "
+                    f"{type(parent).__name__}.{attr}={value!r} not in "
                     f"{child_context.match_required_names!r}"
                 )
             self._add_match_used_names(child_context, (value,))
 
         if attr in ("pattern", "patterns", "kwd_patterns") and (
-            (attr, index) in context.match_capture_slots
-            or type(node.node).__name__ in ("MatchOr", "match_case")
+            (attr, child.parent_attr_index) in context.match_capture_slots
+            or type(parent).__name__ in ("MatchOr", "match_case")
         ):
             actual = self._pattern_bound_names(value)
             if actual != child_context.match_required_names:
