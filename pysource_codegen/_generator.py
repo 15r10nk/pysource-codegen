@@ -219,8 +219,13 @@ _terminal_preferences = (
 
 
 @lru_cache
-def _weighted_options(options: tuple[str, ...], stop: bool) -> tuple[str, ...]:
-    """Prefer a terminal at the growth limit, otherwise apply sampling weights."""
+def _weighted_options(
+    info: UnionNodeType, allowed: frozenset[str] | None, stop: bool
+) -> tuple[str, ...]:
+    """Filter and weight alternatives in schema order, preferring terminals at the limit."""
+    options = tuple(name for name in info.options if allowed is None or name in allowed)
+    if not options:
+        raise Invalid(f"No allowed alternatives for {info.name}")
     if len(options) == 1:
         return options
     if stop:
@@ -406,8 +411,10 @@ class AstGenerator:
             return False
         return True
 
-    def _draw_child_type(self, options: tuple[str, ...], stop: bool) -> str:
-        choices = _weighted_options(options, stop)
+    def _draw_child_type(
+        self, info: UnionNodeType, allowed: frozenset[str] | None, stop: bool
+    ) -> str:
+        choices = _weighted_options(info, allowed, stop)
         return choices[0] if len(choices) == 1 else self.rand.choice(choices)
 
     def choose_child_type(
@@ -419,16 +426,15 @@ class AstGenerator:
     ) -> str:
         """Draw without replacement until a candidate passes the rules."""
         allowed = self.allowed_child_types(child, info.name, context)
-        options = info.candidates(allowed)
-        while options:
-            name = self._draw_child_type(options, stop)
+        while True:
+            name = self._draw_child_type(info, allowed, stop)
             try:
                 self.check_child(child, name, context)
                 return name
             except Invalid:
-                options = tuple(other for other in options if other != name)
-
-        raise Invalid(f"No allowed alternatives for {info.name}")
+                if allowed is None:
+                    allowed = frozenset(info.options)
+                allowed = allowed - {name}
 
     def builtin_values(
         self, child: NodeRef, context: Context
