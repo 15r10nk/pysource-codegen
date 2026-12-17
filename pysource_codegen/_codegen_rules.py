@@ -1386,7 +1386,7 @@ class StdGenerator(AstGenerator):
         value: Any = child.node
         if (
             attr == "format_spec"
-            and py314plus
+            and sys.version_info >= (3, 14)
             and isinstance(parent, ast.Interpolation)
             and self.use(parent.str is not None)
             and not interpolation_text_matches(parent)
