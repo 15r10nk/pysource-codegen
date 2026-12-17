@@ -168,7 +168,7 @@ this state rather than inheriting their parent's names or default ordering.
 select it once. Tuple and list elements inherit it, as does a starred store
 target. The `ctx` leaf reads it directly in generation and replay.
 
-For unpacking targets, `check_child_Starred` checks the already placed direct
+For unpacking targets, `_check_starred` checks the already placed direct
 elements of the current list/tuple. A second starred target is forbidden without
 deleting any elements. Nested sequences are independent; expression unpacking
 can still contain multiple starred elements. The checker uses the same rule
@@ -297,7 +297,7 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 
 ## Adding / Changing Rules
 
-1. **Grammar constraints** go in `StdGenerator.check_child` (`_codegen_rules.py`). Raise `Invalid` to forbid a child. Returning normally allows it.
+1. **Grammar constraints** go in `StdGenerator.check_child` (`_codegen_rules.py`). Register child-specific rules in `_child_checks`, just like node setup in `_preparations`. Raise `Invalid` to forbid a child. Returning normally allows it.
 
 2. **Local field constraints** use `allowed_placements`, `builtin_values`, or
    `check_child`: generation selects permitted values and the checker checks

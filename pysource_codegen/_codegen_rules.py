@@ -279,24 +279,7 @@ else:
     JoinedStrOrTemplateStr = (ast.JoinedStr,)
 
 
-
-
 class StdGenerator(AstGenerator):
-    _child_dispatch: ClassVar[
-        dict[
-            str,
-            Callable[
-                [
-                    StdGenerator,
-                    NodeRef,
-                    NodeRef,
-                    Context,
-                ],
-                None,
-            ],
-        ]
-    ]
-
     def _planned_match_case_names(self, node: NodeRef) -> frozenset[str]:
         names = list(identifier_pool())
         self.rand.shuffle(names)
@@ -682,8 +665,6 @@ class StdGenerator(AstGenerator):
 
         if child_name in _blocks.CHECK_NODES and not _blocks.allowed(child_name, context):
             raise Invalid("Compiler block limit exceeded")
-        if child_name in ("Break", "Continue") and not context.in_loop:
-            raise Invalid
         if (
             py312plus
             and not py313plus
@@ -696,13 +677,17 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid("Cannot use this expression in a class annotation scope")
 
-        child_method = self._child_dispatch.get(child_name)
-        if child_method is not None:
-            child_method(self, node, par, context)
+        check = self._child_checks.get(child_name)
+        if check is not None:
+            check(self, node, par, context)
 
+    def _check_loop_control(self, node: NodeRef, par: NodeRef, context: Context) -> None:
+        if not context.in_loop:
+            raise Invalid
+
+    def _check_constant(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         if (
-            child_name == "Constant"
-            and node.position in (("JoinedStr", "values"), ("TemplateStr", "values"))
+            node.position in (("JoinedStr", "values"), ("TemplateStr", "values"))
             and isinstance(par.node, JoinedStrOrTemplateStr)
         ):
             if self.use(
@@ -719,40 +704,22 @@ class StdGenerator(AstGenerator):
                 # Leave an expression slot before the mandatory trailing text.
                 raise Invalid("A format-spec text tail needs a preceding expression")
 
-    def check_child_AsyncFor(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_async_statement(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if not context.can_await:
             raise Invalid
 
-    def check_child_AsyncWith(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> None:
-        if not context.can_await:
-            raise Invalid
-
-    def check_child_Await(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_await(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if not context.can_await:
             raise Invalid
         if not self._suspension_allowed("Await", context):
             raise Invalid("Async generators cannot return a value")
 
-    def check_child_FormattedValue(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_formatted_value(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if type(par.node) is not ast.JoinedStr:
             # TODO: doc says this should be valid, maybe a bug in the python doc
@@ -767,29 +734,20 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid("This parser requires a trailing format-spec text part")
 
-    def check_child_Interpolation(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_interpolation(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if sys.version_info >= (3, 14) and type(par.node) is not ast.TemplateStr:
             raise Invalid
 
-    def check_child_JoinedStr(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_joined_str(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if context.fstring_value_depth > f_string_expr_limit:
             raise Invalid
 
-    def check_child_MatchStar(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_match_star(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if sys.version_info < (3, 10):
             raise Invalid
@@ -801,38 +759,20 @@ class StdGenerator(AstGenerator):
         if len(context.pending_captures) > 1:
             raise Invalid
 
-    def check_child_MatchSingleton(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_literal_pattern(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if context.pending_captures:
             raise Invalid
 
-    def check_child_MatchValue(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
-    ) -> None:
-        if context.pending_captures:
-            raise Invalid
-
-    def check_child_MatchAs(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_match_as(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if not context.allow_irrefutable_pattern and not context.pending_captures:
             raise Invalid("A refutable pattern cannot be a bare wildcard")
 
-    def check_child_NamedExpr(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_named_expr(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if context.in_comprehension_iter or context.in_comprehension_target:
             raise Invalid
@@ -852,20 +792,14 @@ class StdGenerator(AstGenerator):
         if context.in_restricted_annotation:
             raise Invalid
 
-    def check_child_Nonlocal(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_nonlocal(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if not context.in_function_or_class or self.use(not context.scope.visible):
             raise Invalid
 
-    def check_child_Return(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_return(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if not context.in_function:
             raise Invalid
@@ -873,11 +807,8 @@ class StdGenerator(AstGenerator):
             # SyntaxError: 'break', 'continue' and 'return' cannot appear in an except* block
             raise Invalid
 
-    def check_child_Slice(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_slice(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         p_info = node.position
         if not (
@@ -890,11 +821,8 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid
 
-    def check_child_Starred(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_starred(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         p_info = node.position
         # py311+: *args can have a TypeVarTuple annotation: def f(*x: *Ts)
@@ -944,11 +872,8 @@ class StdGenerator(AstGenerator):
         if context.in_ann_assign_subscript_slice:
             raise Invalid("Starred index in an annotated assignment without a value")
 
-    def check_child_Yield(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_yield(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if not context.in_function:
             raise Invalid
@@ -967,17 +892,39 @@ class StdGenerator(AstGenerator):
         if not self._suspension_allowed("Yield", context):
             raise Invalid("Async generators cannot return a value")
 
-    def check_child_YieldFrom(
-        self,
-        node: NodeRef,
-        par: NodeRef,
-        context: Context,
+    def _check_yield_from(
+        self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         # Unevaluated local annotations can contain yield from even in
         # an async function. All other restrictions are shared with yield.
         if context.can_await and not context.in_unevaluated_annotation:
             raise Invalid
-        self.check_child_Yield(node, par, context)
+        self._check_yield(node, par, context)
+
+    _child_checks: ClassVar[dict[
+        str, Callable[[StdGenerator, NodeRef, NodeRef, Context], None]
+    ]] = {
+        "AsyncFor": _check_async_statement,
+        "AsyncWith": _check_async_statement,
+        "Await": _check_await,
+        "Break": _check_loop_control,
+        "Constant": _check_constant,
+        "Continue": _check_loop_control,
+        "FormattedValue": _check_formatted_value,
+        "Interpolation": _check_interpolation,
+        "JoinedStr": _check_joined_str,
+        "MatchAs": _check_match_as,
+        "MatchSingleton": _check_literal_pattern,
+        "MatchStar": _check_match_star,
+        "MatchValue": _check_literal_pattern,
+        "NamedExpr": _check_named_expr,
+        "Nonlocal": _check_nonlocal,
+        "Return": _check_return,
+        "Slice": _check_slice,
+        "Starred": _check_starred,
+        "Yield": _check_yield,
+        "YieldFrom": _check_yield_from,
+    }
 
     def _prepare_pattern_child(
         self,
@@ -1473,10 +1420,3 @@ class StdGenerator(AstGenerator):
                 # With no room for an except handler, finally is mandatory.
                 minimum = 1
         return minimum, _blocks.length_max(node, attr_name, context)
-
-
-StdGenerator._child_dispatch = {
-    name[len("check_child_") :]: func
-    for name, func in vars(StdGenerator).items()
-    if name.startswith("check_child_")
-}
