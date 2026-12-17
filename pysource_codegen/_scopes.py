@@ -25,39 +25,24 @@ def defaults(args: ast.arguments) -> list[ast.expr]:
 
 
 class CompilerOrderTransformer(ast.NodeTransformer):
-    def visit_defaults(self, args: ast.arguments) -> None:
-        args.defaults = [self.visit(value) for value in args.defaults]
-        args.kw_defaults = [
-            self.visit(value) if value is not None else None
-            for value in args.kw_defaults
-        ]
-
+    # Name resolution can change identifiers in place, but never replaces
+    # expressions. Only statement lists can replace a pending nonlocal.
     def visit_Lambda(self, node: ast.Lambda):
-        self.visit_defaults(node.args)
+        for value in defaults(node.args):
+            self.visit(value)
         return self.visit_lambda_body(node)
 
     def visit_lambda_body(self, node: ast.Lambda):
-        if node.body is not None:
-            node.body = self.visit(node.body)
+        self.visit(node.body)
         return node
 
     def visit_target(self, node: ast.expr):
         return self.visit(node)
 
-    def visit_comprehension(self, node: ast.comprehension):
-        if node.target is not None:
-            node.target = self.visit_target(node.target)
-        if node.iter is not None:
-            node.iter = self.visit(node.iter)
-        node.ifs = [self.visit(condition) for condition in node.ifs]
-        return node
-
     def visit_ListComp(self, node):
         if not node.generators:
             return node
-        first = node.generators[0]
-        if first.iter is not None:
-            first.iter = self.visit(first.iter)
+        self.visit(node.generators[0].iter)
         return self.visit_comprehension_body(node)
 
     visit_SetComp = visit_ListComp
@@ -65,17 +50,18 @@ class CompilerOrderTransformer(ast.NodeTransformer):
     visit_GeneratorExp = visit_ListComp
 
     def visit_comprehension_body(self, node):
-        first = node.generators[0]
-        if first.target is not None:
-            first.target = self.visit_target(first.target)
-        first.ifs = [self.visit(condition) for condition in first.ifs]
-        for generator in node.generators[1:]:
-            self.visit_comprehension(generator)
+        for index, generator in enumerate(node.generators):
+            self.visit_target(generator.target)
+            if index:
+                self.visit(generator.iter)
+            for condition in generator.ifs:
+                self.visit(condition)
         # CPython's symbol table visits a dict comprehension's value before key.
+        # Unpacking comprehensions can omit the value on Python 3.15.
         for attr in ("value", "elt", "key"):
             value = getattr(node, attr, None)
             if value is not None:
-                setattr(node, attr, self.visit(value))
+                self.visit(value)
         return node
 
 
