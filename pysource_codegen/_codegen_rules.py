@@ -258,6 +258,18 @@ _no_child_types: frozenset[str] = frozenset()
 _pattern_singletons = FiniteValues((None, True, False))
 _string_kind = FiniteValues(("u",))
 _conversions = FiniteValues((-1, ord("s"), ord("r"), ord("a")))
+_optional = (Placement.NONE, Placement.CHILD)
+_none_only = (Placement.NONE,)
+_child_only = (Placement.CHILD,)
+# ASDL docstrings mark these integer fields optional, but the canonical
+# representation always contains an integer.
+_required_integers = {
+    ("FormattedValue", "conversion"),
+    ("Interpolation", "conversion"),
+    ("ImportFrom", "level"),
+    ("Import", "is_lazy"),
+    ("ImportFrom", "is_lazy"),
+}
 _flag = FiniteValues((0, 1))
 _zero = FiniteValues((0,))
 
@@ -472,96 +484,84 @@ class StdGenerator(AstGenerator):
         assert child.parent is not None
         parent = child.parent.node
         position = child.position
-        if (
-            position == ("Return", "value")
-            and context.function is not None
-            and self.use(context.function.is_async_generator)
-        ):
-            return (Placement.NONE,)
-        if _is_format_spec(child):
+        kind, attr = position
+        if attr == "type_comment":
+            # The source round-trip uses the default parser without type comments.
+            if self.use():
+                return _none_only
+        elif position in _required_integers:
+            if self.use():
+                return _child_only
+        elif position == ("Return", "value"):
+            if context.function is not None and self.use(
+                context.function.is_async_generator
+            ):
+                return _none_only
+        elif attr == "format_spec":
             allowed = self.allowed_child_types(child, "expr", context)
             if self.use(not self.child_allowed(child, allowed, "JoinedStr", context)):
-                return (Placement.NONE,)
-        if (
-            position[0] in _type_parameter_nodes
-            and position[1] == "default_value"
-            and self.use(context.type_parameters.default_seen)
-        ):
-            return (Placement.CHILD,)
-        # ASDL docstrings mark some integer fields optional, but their
-        # canonical representation always contains an integer.
-        if position in (
-            ("FormattedValue", "conversion"),
-            ("Interpolation", "conversion"),
-            ("ImportFrom", "level"),
-            ("Import", "is_lazy"),
-            ("ImportFrom", "is_lazy"),
-        ) and self.use():
-            return (Placement.CHILD,)
-        # These fields have no source representation at the given position.
-        # Restrict placement before generating a child instead of deleting it.
-        _, attr = position
-        force_none = attr == "type_comment"
-        if (
-            sys.version_info >= (3, 14)
-            and isinstance(parent, ast.Interpolation)
-            and attr == "format_spec"
-        ):
+                return _none_only
             # Early template parsers misread '!' in expression text when a
             # format spec follows without an explicit conversion.
-            force_none = (
-                template_not_equal_parser_bug
+            if (
+                sys.version_info >= (3, 14)
+                and isinstance(parent, ast.Interpolation)
+                and template_not_equal_parser_bug
                 and parent.conversion == -1
-                and "!" in (
-                    parent.str if isinstance(parent.str, str) else unparse(parent.value)
-                )
-            )
-        if isinstance(parent, ast.ExceptHandler) and attr == "name":
-            force_none = parent.type is None
-        elif isinstance(parent, ast.Raise) and attr == "cause":
-            force_none = parent.exc is None
-        elif isinstance(parent, ast.Constant) and attr == "kind":
-            force_none = not isinstance(parent.value, str) or (
-                child.parent.position
+            ):
+                text = parent.str if isinstance(parent.str, str) else unparse(parent.value)
+                if self.use("!" in text):
+                    return _none_only
+        elif attr == "default_value" and kind in _type_parameter_nodes:
+            if self.use(context.type_parameters.default_seen):
+                return _child_only
+        elif position == ("ExceptHandler", "name"):
+            assert isinstance(parent, ast.ExceptHandler)
+            if self.use(parent.type is None) or not _blocks.handler_name_allowed(context):
+                return _none_only
+        elif position == ("Raise", "cause"):
+            assert isinstance(parent, ast.Raise)
+            if self.use(parent.exc is None):
+                return _none_only
+        elif position == ("Constant", "kind"):
+            assert isinstance(parent, ast.Constant)
+            if self.use(
+                not isinstance(parent.value, str)
+                or child.parent.position
                 in (("JoinedStr", "values"), ("TemplateStr", "values"))
-            )
+            ):
+                return _none_only
         elif position == ("arg", "annotation"):
             arguments_ref = child.parent.parent
-            force_none = (
+            if self.use(
                 arguments_ref is not None
                 and arguments_ref.parent is not None
                 and isinstance(arguments_ref.parent.node, ast.Lambda)
-            )
-        if self.use(force_none):
-            return (Placement.NONE,)
-        if (
-            position == ("ExceptHandler", "name")
-            and not _blocks.handler_name_allowed(context)
-        ):
-            return (Placement.NONE,)
-        if position == ("ExceptHandler", "type"):
+            ):
+                return _none_only
+        elif position == ("ExceptHandler", "type"):
             handler = child.parent
             if handler.position == ("TryStar", "handlers"):
-                return (Placement.CHILD,)
+                return _child_only
             if handler.position == ("Try", "handlers"):
                 assert handler.parent is not None
                 if handler.parent_attr_index != handler.parent.lengths["handlers"] - 1:
-                    return (Placement.CHILD,)
-        if position in _match_bindings:
+                    return _child_only
+        elif position in _match_bindings:
             if context.pending_captures:
-                return (Placement.CHILD,)
+                return _child_only
             if position == ("MatchAs", "name") and getattr(parent, "pattern") is not None:
                 raise Invalid("A capture name is required after a nested pattern")
-            return (Placement.NONE,)
-        if position == ("MatchAs", "pattern"):
+            return _none_only
+        elif position == ("MatchAs", "pattern"):
             if not context.allow_irrefutable_pattern and self.use():
-                return (Placement.CHILD,)
+                return _child_only
             if context.pending_captures:
-                return (Placement.CHILD,)
+                return _child_only
             # Without an enclosing capture name only a wildcard is possible.
             if not context.match_as_has_name:
-                return (Placement.NONE,)
-        return super().allowed_placements(child, context)
+                return _none_only
+        return _optional
 
     def builtin_values(
         self, child: NodeRef, context: Context

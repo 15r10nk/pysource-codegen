@@ -317,7 +317,7 @@ class AstGenerator:
         self, child: NodeRef, context: Context
     ) -> tuple[Placement, ...]:
         """Return the allowed placements for an optional field."""
-        return (Placement.NONE, Placement.CHILD)
+        raise NotImplementedError
 
     def choose_placement(self, child: NodeRef, context: Context) -> Placement:
         placements = self.allowed_placements(child, context)
