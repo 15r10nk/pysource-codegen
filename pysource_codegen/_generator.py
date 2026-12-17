@@ -396,13 +396,9 @@ class AstGenerator:
         if not info.fields:
             return
 
-        lengths: dict[str, int] | None = None
+        lengths: dict[str, int] = {}
 
         def attr_length(attr: str) -> int:
-            nonlocal lengths
-            if lengths is None:
-                lengths = {}
-
             # Linked fields share one decision, regardless of traversal order.
             attrs = info.linked_fields if attr in info.linked_fields else (attr,)
             attr = attrs[0]
