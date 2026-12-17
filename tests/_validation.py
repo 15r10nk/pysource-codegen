@@ -36,7 +36,7 @@ compile(ast.fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)
         if sys.version_info[:3] == (3, 15, 0):
             tree = _copy_tree(tree)
         result = subprocess.run(
-            [sys.executable, "-c", program],
+            [sys.executable, "-IS", "-c", program],
             input=pickle.dumps((source, tree)),
             capture_output=True,
             timeout=10,
