@@ -64,14 +64,18 @@ class AstChecker(StdGenerator):
         self._captures[pattern] = captures
         return captures
 
-    def _choose_match_names(self, node, attr, index, remaining, minimum, maximum):
-        value = getattr(node.target, attr)
-        if index is not None:
-            value = value[index]
-        if attr in ("name", "rest"):
-            return frozenset() if value is None else frozenset({value})
+    def _choose_match_names(
+        self,
+        child: NodeRef,
+        remaining: frozenset[str],
+        minimum: int,
+        maximum: int,
+    ) -> frozenset[str]:
+        value = child.target
         if value is None:
             return frozenset()
+        if isinstance(value, str):
+            return frozenset({value})
         if not isinstance(value, ast.AST) or value not in self._captures:
             raise Invalid
         return self._captures[value]

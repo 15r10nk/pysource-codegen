@@ -417,9 +417,7 @@ class StdGenerator(AstGenerator):
 
     def _choose_match_names(
         self,
-        node: NodeRef,
-        attr: str,
-        index: int | None,
+        child: NodeRef,
         remaining: frozenset[str],
         minimum: int,
         maximum: int,
@@ -433,9 +431,13 @@ class StdGenerator(AstGenerator):
         return frozenset(self.rand.sample(sorted(remaining), count))
 
     def _split_required_match_names(
-        self, context: Context, node: NodeRef, attr: str, index: int | None
+        self, context: Context, child: NodeRef
     ) -> frozenset[str]:
         """Allocate captures without leaving later children unable to finish."""
+        node = child.parent
+        assert node is not None
+        _, attr = child.position
+        index = child.parent_attr_index
         remaining = self._remaining_pattern_names(context)
         count = len(remaining)
         if attr in ("name", "rest"):
@@ -456,7 +458,7 @@ class StdGenerator(AstGenerator):
             return frozenset()
         if minimum > maximum:
             raise Invalid("Too many captures for the remaining fields")
-        names = self._choose_match_names(node, attr, index, remaining, minimum, maximum)
+        names = self._choose_match_names(child, remaining, minimum, maximum)
         if not names <= remaining or not minimum <= len(names) <= maximum:
             raise Invalid("Capture allocation cannot satisfy the remaining fields")
         return names
@@ -1015,11 +1017,12 @@ class StdGenerator(AstGenerator):
         self,
         context: Context,
         ctx: Context,
-        node: NodeRef,
-        position: tuple[str, str],
-        index: int | None,
+        child: NodeRef,
     ) -> None:
-        node_type, attr = position
+        node = child.parent
+        assert node is not None
+        position = child.position
+        node_type, _ = position
         if node_type == "MatchAs":
             ctx.match_as_has_name = bool(self._remaining_pattern_names(context))
 
@@ -1041,7 +1044,7 @@ class StdGenerator(AstGenerator):
             if position == ("MatchOr", "patterns"):
                 ctx.allow_irrefutable_pattern = (
                     context.allow_irrefutable_pattern
-                    and index == context.match_or_pattern_count - 1
+                    and child.parent_attr_index == context.match_or_pattern_count - 1
                 )
                 ctx.match_required_names = context.match_or_required_names
                 ctx.match_used_names = frozenset()
@@ -1062,9 +1065,7 @@ class StdGenerator(AstGenerator):
                     # A wildcard inside a container does not make the entire
                     # sequence, mapping or class pattern irrefutable.
                     ctx.allow_irrefutable_pattern = True
-                ctx.match_required_names = self._split_required_match_names(
-                    context, node, attr, index
-                )
+                ctx.match_required_names = self._split_required_match_names(context, child)
                 ctx.match_used_names = frozenset()
                 ctx.match_or_required_names = frozenset()
 
@@ -1225,9 +1226,7 @@ class StdGenerator(AstGenerator):
             or kind == "MatchAs"
             or context.in_match_case_pattern
         ):
-            self._prepare_pattern_child(
-                context, ctx, node, position, child.parent_attr_index
-            )
+            self._prepare_pattern_child(context, ctx, child)
         if position in (("MatchValue", "value"), ("MatchMapping", "keys")):
             ctx.in_pattern_value = True
         if position != ("Attribute", "value"):
