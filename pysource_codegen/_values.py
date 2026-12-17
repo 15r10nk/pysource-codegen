@@ -48,6 +48,15 @@ class FiniteValues(Generic[T]):
         return False
 
 
+def encodable_as_utf8(text: str) -> bool:
+    """Surrogate code points require an escape in Python source."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _escape_free(text: str) -> bool:
     # Before PEP 701, replacement fields cannot contain backslashes.
     # Tabs can appear literally, but NUL and carriage returns need escapes.
@@ -56,6 +65,7 @@ def _escape_free(text: str) -> bool:
         "\\" not in text
         and "\0" not in text
         and "\r" not in text
+        and encodable_as_utf8(text)
         and ("'''" not in text or '"""' not in text)
     )
 
