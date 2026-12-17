@@ -157,6 +157,10 @@ occurred. Subsequent type parameters must then generate a default too; the check
 validates the same `allowed_placements` rule. Nested generic declarations reset
 this state rather than inheriting their parent's names or default ordering.
 
+`Context.expr_context` is one of `Load`, `Store`, or `Del`. Target fields
+select it once. Tuple and list elements inherit it, as does a starred store
+target. The `ctx` leaf reads it directly in generation and replay.
+
 For unpacking targets, `check_child_Starred` checks the already placed direct
 elements of the current list/tuple. A second starred target is forbidden without
 deleting any elements. Nested sequences are independent; expression unpacking

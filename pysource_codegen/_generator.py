@@ -9,6 +9,7 @@ from enum import Enum
 from functools import lru_cache
 from math import log1p
 from typing import Callable
+from typing import Literal
 from typing import Union
 
 from .ast_info import get_info
@@ -22,6 +23,7 @@ from ._values import Values
 
 # A generated value can be either an AST node or one of the builtin leaf values
 GeneratedValue = Union[ast.AST, str, int, float, complex, bytes, bool, None]
+ExprContext = Literal["Load", "Store", "Del"]
 
 
 class Invalid(Exception):
@@ -140,8 +142,8 @@ class Context:
     in_type_alias_in_class: bool = False
     # True inside AnnAssign.target
     in_ann_assign_target: bool = False
-    # True inside Delete.targets but not behind Subscript.value/slice or Attribute.value
-    in_delete_target: bool = False
+    # Tuple and list elements inherit the context of their unpacking target.
+    expr_context: ExprContext = "Load"
     # True inside TypeAlias.value, bounds/defaults, generic function annotations
     # and generic class bases/keywords (type parameter scope).
     in_type_scope: bool = False
@@ -171,10 +173,6 @@ class Context:
     fstring_format_depth: int = 0
     # Nesting depth of FormattedValue.value in the ancestor chain
     fstring_value_depth: int = 0
-    # True when the nearest non-Tuple/List/Starred ancestor is a store-target position
-    # (Assign.targets, For.target, AnnAssign.target, AugAssign.target, NamedExpr.target,
-    #  TypeAlias.name, withitem.optional_vars, comprehension.target, AsyncFor.target)
-    in_store_target: bool = False
     # True inside the Subscript.slice that belongs to an AnnAssign.target subscript
     # (including through nested Tuple/List elts).  Starred is a SyntaxError in this
     # position on py311+ even though it is valid in regular assignment Subscript.slices.

@@ -33,6 +33,7 @@ from .types import Field
 from pysource_codegen._generator import AstGenerator
 from pysource_codegen._generator import Context
 from pysource_codegen._generator import DeferredScope
+from pysource_codegen._generator import ExprContext
 from pysource_codegen._generator import FunctionState
 from pysource_codegen._generator import GeneratedValue
 from pysource_codegen._generator import Invalid
@@ -54,16 +55,17 @@ _annotation_owners = {
     "TypeAlias", *_type_parameter_nodes,
 }
 _match_bindings = {("MatchAs", "name"), ("MatchStar", "name"), ("MatchMapping", "rest")}
-_store_targets = {
-    ("For", "target"),
-    ("AsyncFor", "target"),
-    ("AnnAssign", "target"),
-    ("AugAssign", "target"),
-    ("Assign", "targets"),
-    ("withitem", "optional_vars"),
-    ("comprehension", "target"),
-    ("NamedExpr", "target"),
-    ("TypeAlias", "name"),
+_target_contexts: dict[tuple[str, str], ExprContext] = {
+    ("Delete", "targets"): "Del",
+    ("For", "target"): "Store",
+    ("AsyncFor", "target"): "Store",
+    ("AnnAssign", "target"): "Store",
+    ("AugAssign", "target"): "Store",
+    ("Assign", "targets"): "Store",
+    ("withitem", "optional_vars"): "Store",
+    ("comprehension", "target"): "Store",
+    ("NamedExpr", "target"): "Store",
+    ("TypeAlias", "name"): "Store",
 }
 _return_annotations = {
     ("arg", "annotation"),
@@ -187,11 +189,9 @@ if py314plus:
     _field_child_types["Interpolation", "format_spec"] = frozenset({"JoinedStr"})
 
 _delete_target_types = frozenset({"Name", "Attribute", "Subscript", "List", "Tuple"})
-_store_target_types = _delete_target_types | {"Starred"}
+_target_types = {"Del": _delete_target_types, "Store": _delete_target_types | {"Starred"}}
 _match_class_types = frozenset({"Name", "Attribute"})
-_delete_context_types = frozenset({"Del"})
-_store_context_types = frozenset({"Store"})
-_load_context_types = frozenset({"Load"})
+_expr_context_types = {name: frozenset({name}) for name in ("Load", "Store", "Del")}
 
 _minimum_list_lengths = {
     ("Module", "body"): 0,
@@ -747,11 +747,7 @@ class StdGenerator(AstGenerator):
         self, node: NodeRef, ast_type_name: str, context: Context
     ) -> frozenset[str] | None:
         if ast_type_name == "expr_context":
-            if context.in_delete_target:
-                return _delete_context_types
-            if context.in_store_target:
-                return _store_context_types
-            return _load_context_types
+            return _expr_context_types[context.expr_context]
 
         if ast_type_name != "expr":
             if context.in_pattern_value and ast_type_name in ("unaryop", "operator"):
@@ -760,18 +756,9 @@ class StdGenerator(AstGenerator):
 
         position = node.position
         allowed_types = _field_child_types.get(position)
-        if context.in_delete_target:
-            allowed_types = (
-                _delete_target_types
-                if allowed_types is None
-                else allowed_types & _delete_target_types
-            )
-        elif context.in_store_target:
-            allowed_types = (
-                _store_target_types
-                if allowed_types is None
-                else allowed_types & _store_target_types
-            )
+        if context.expr_context != "Load":
+            targets = _target_types[context.expr_context]
+            allowed_types = targets if allowed_types is None else allowed_types & targets
         if context.in_pattern_value:
             pattern_types = _pattern_children.get(position, _no_child_types)
             allowed_types = (
@@ -1060,7 +1047,7 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid
         if (
-            context.in_store_target
+            context.expr_context == "Store"
             and isinstance(par.node, (ast.List, ast.Tuple))
             and any(isinstance(element, ast.Starred) for element in par.node.elts)
         ):
@@ -1327,15 +1314,14 @@ class StdGenerator(AstGenerator):
         if ctx.in_ann_assign_target:
             ctx.ann_assign_has_value = getattr(node.node, "value", None) is not None
 
-        if not elements:
-            ctx.in_delete_target = position == ("Delete", "targets")
-            if kind != "Starred":
-                ctx.in_store_target = position in _store_targets
+        # A starred unpacking propagates Store to its value.
+        if not elements and not (kind == "Starred" and ctx.expr_context == "Store"):
+            ctx.expr_context = _target_contexts.get(position, "Load")
 
     def context_before(self, context: Context, child: NodeRef) -> Context:
         position = child.position
         kind, attr = position
-        # Load, Store and Del have no fields and only read the target flags.
+        # Load, Store and Del have no fields and only read the expression context.
         if attr == "ctx":
             return context
 
@@ -1428,8 +1414,8 @@ class StdGenerator(AstGenerator):
             if isinstance(parent, (ast.Name, ast.Attribute)) and attr in (
                 "id", "attr"
             ):
-                forbidden = context.in_store_target or (
-                    context.in_delete_target
+                forbidden = context.expr_context == "Store" or (
+                    context.expr_context == "Del"
                     and (py314plus or (py310plus and isinstance(parent, ast.Name)))
                 )
             if self.use(forbidden):
