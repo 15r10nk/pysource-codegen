@@ -181,6 +181,23 @@ _reserved_bindings = {
 }
 
 
+def _binds_debug(child: NodeRef, context: Context) -> bool:
+    target = child.parent
+    assert target is not None
+    if child.position == ("Attribute", "attr"):
+        # Older compilers permitted augmented assignments to this attribute.
+        if target.position == ("AugAssign", "target") and not py314plus:
+            return False
+        return context.expr_context is ast.Store or (
+            py314plus and context.expr_context is ast.Del
+        )
+    if child.position == ("Name", "id"):
+        return context.expr_context is ast.Store or (
+            py310plus and context.expr_context is ast.Del
+        )
+    return child.position in _reserved_bindings
+
+
 _single_target_types = frozenset({"Name", "Attribute", "Subscript"})
 _field_child_types = {
     ("JoinedStr", "values"): frozenset({"Constant", "FormattedValue"}),
@@ -1230,17 +1247,8 @@ class StdGenerator(AstGenerator):
                 )
             ):
                 raise Invalid("Invalid future import position or feature")
-        if value == "__debug__":
-            forbidden = child.position in _reserved_bindings
-            if isinstance(parent, (ast.Name, ast.Attribute)) and attr in (
-                "id", "attr"
-            ):
-                forbidden = context.expr_context is ast.Store or (
-                    context.expr_context is ast.Del
-                    and (py314plus or (py310plus and isinstance(parent, ast.Name)))
-                )
-            if self.use(forbidden):
-                raise Invalid("Cannot bind __debug__ at this position")
+        if value == "__debug__" and self.use(_binds_debug(child, context)):
+            raise Invalid("Cannot bind __debug__ at this position")
         if attr == "name" and isinstance(parent, ast.alias):
             if value == "*" and not _star_import_allowed(node, context):
                 raise Invalid("Expected a single unaliased star in a module-level from import")
