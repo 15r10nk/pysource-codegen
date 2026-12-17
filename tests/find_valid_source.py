@@ -32,10 +32,14 @@ def probe_valid_source(seed: int) -> str | None:
     """Disable one reachable restriction per run and check the resulting source."""
     ignore_index = 0
     ignored_something = True
+    # Until the ignored decision, each trial follows the same path. Reuse
+    # completed rule checks, but repeat the draw to advance the RNG normally.
+    prefix: list[tuple[int, frozenset[str]]] = []
 
     class TestGenerator(StdGenerator):
         check_all_scopes = True
         current_index = 0
+        union_index = 0
 
         def use(self, condition: bool = True) -> bool:
             nonlocal ignored_something
@@ -53,6 +57,11 @@ def probe_valid_source(seed: int) -> str | None:
             stop: bool,
             context: Context,
         ) -> str:
+            if not ignored_something and self.union_index < len(prefix):
+                self.current_index, choices = prefix[self.union_index]
+                self.union_index += 1
+                return self._draw_child_type(info, choices, stop)
+
             # Visit every restriction before offering rejected types to use().
             valid = []
             rejected = []
@@ -65,7 +74,11 @@ def probe_valid_source(seed: int) -> str | None:
             for name in rejected:
                 if not self.use():
                     return name
-            return self._draw_child_type(info, frozenset(valid), stop)
+            choices = frozenset(valid)
+            if not ignored_something:
+                prefix.append((self.current_index, choices))
+                self.union_index += 1
+            return self._draw_child_type(info, choices, stop)
 
     # Different disabled decisions can produce the same source.
     checked: set[str] = set()
