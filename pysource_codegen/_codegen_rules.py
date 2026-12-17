@@ -4,6 +4,7 @@ import __future__
 import ast
 import sys
 from collections.abc import Sequence
+from math import log1p
 from typing import Any
 from typing import Callable
 from typing import ClassVar
@@ -1418,15 +1419,25 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         attrs: tuple[str, ...],
-        context: Context,
         minimum: int,
         maximum: int | None,
     ) -> int:
-        if isinstance(node.node, ast.arguments) and attrs[0] == "defaults":
+        if node.info.name == "arguments" and attrs[0] == "defaults":
             # Keep every number of trailing positional defaults equally likely.
             assert maximum is not None
             return self.rand.randint(minimum, maximum)
-        return super().choose_list_length(node, attrs, context, minimum, maximum)
+        if node.stop or maximum == minimum:
+            return minimum
+
+        if node.info.name == "Module" and attrs[0] == "body":
+            # The module still has 20 statements on average.
+            stop_probability = 1 / 21
+        else:
+            stop_probability = min(0.30 + 0.03 * node.depth(), 0.60)
+        # Draw the number of additions before the first stop.
+        extra = int(log1p(-self.rand.random()) / log1p(-stop_probability))
+        length = minimum + extra
+        return length if maximum is None else min(length, maximum)
 
     def attr_length_bounds(
         self, node: NodeRef, attr_name: str, context: Context

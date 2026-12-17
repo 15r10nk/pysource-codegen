@@ -8,7 +8,6 @@ from dataclasses import field
 from enum import auto
 from enum import Enum
 from functools import cached_property, lru_cache
-from math import log1p
 from typing import Literal
 from typing import Union
 
@@ -287,23 +286,11 @@ class AstGenerator:
         self,
         node: NodeRef,
         attrs: tuple[str, ...],
-        context: Context,
         minimum: int,
         maximum: int | None,
     ) -> int:
-        attr = attrs[0]
-        if node.stop or maximum == minimum:
-            return minimum
-
-        if isinstance(node.node, ast.Module) and attr == "body":
-            # The module still has 20 statements on average.
-            stop_probability = 1 / 21
-        else:
-            stop_probability = min(0.30 + 0.03 * node.depth(), 0.60)
-        # Draw the number of additions before the first stop.
-        extra = int(log1p(-self.rand.random()) / log1p(-stop_probability))
-        length = minimum + extra
-        return length if maximum is None else min(length, maximum)
+        """Select a length within the shared list bounds."""
+        raise NotImplementedError
 
     def prepare_node(
         self,
@@ -338,7 +325,7 @@ class AstGenerator:
             minimum, maximum = self.attr_length_bounds(node, attr, context)
             if maximum is not None and maximum < minimum:
                 raise Invalid("No allowed list length")
-            length = self.choose_list_length(node, attrs, context, minimum, maximum)
+            length = self.choose_list_length(node, attrs, minimum, maximum)
             if length < minimum or (maximum is not None and length > maximum):
                 raise Invalid(f"Invalid list length for {info.name}.{attr}")
             lengths[attr] = length
