@@ -10,6 +10,7 @@ import ast
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Callable, TYPE_CHECKING
 
 from ._generator import Invalid
@@ -29,6 +30,15 @@ def defaults(args: ast.arguments) -> Iterator[ast.expr]:
 
 
 class CompilerOrderVisitor(ast.NodeVisitor):
+    @classmethod
+    @lru_cache
+    def _handler(cls, name: str):
+        """Share unbound handlers without retaining a visitor or its tree."""
+        return getattr(cls, "visit_" + name, cls.generic_visit)
+
+    def visit(self, node: ast.AST):
+        return self._handler(type(node).__name__)(self, node)
+
     # Name resolution can change identifiers in place, but never replaces
     # expressions. Only statement lists can replace a pending nonlocal.
     def visit_Lambda(self, node: ast.Lambda):
