@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 
 from pysource_codegen._codegen_rules import StdGenerator
 from pysource_codegen._generator import Context
@@ -34,6 +35,46 @@ class AstChecker(StdGenerator):
         index = child.parent_attr_index
         child.target = value if index is None else value[index]
         return super().context_before(context, child, field)
+
+    def _pattern_bound_names(self, node: ast.AST | None) -> frozenset[str]:
+        """Return captures, rejecting duplicate bindings and inconsistent ORs."""
+        if sys.version_info < (3, 10) or node is None:
+            return frozenset()
+
+        if isinstance(node, ast.MatchOr):
+            if len(node.patterns) < 2:
+                raise Invalid("OR patterns require at least two alternatives")
+            names = self._pattern_bound_names(node.patterns[0])
+            if any(self._pattern_bound_names(p) != names for p in node.patterns[1:]):
+                raise Invalid("OR alternatives bind different names")
+            return names
+
+        patterns: list[ast.AST] = []
+        binding = None
+        if isinstance(node, ast.MatchAs):
+            patterns = [] if node.pattern is None else [node.pattern]
+            binding = node.name
+        elif isinstance(node, ast.MatchStar):
+            binding = node.name
+        elif isinstance(node, ast.MatchMapping):
+            patterns = list(node.patterns)
+            binding = node.rest
+        elif isinstance(node, ast.MatchClass):
+            patterns = [*node.patterns, *node.kwd_patterns]
+        elif isinstance(node, ast.MatchSequence):
+            patterns = list(node.patterns)
+
+        used: set[str] = set()
+        for pattern in patterns:
+            captures = self._pattern_bound_names(pattern)
+            if used & captures:
+                raise Invalid("A pattern binds the same name more than once")
+            used.update(captures)
+        if binding is not None:
+            if binding in used:
+                raise Invalid("A pattern binds the same name more than once")
+            used.add(binding)
+        return frozenset(used)
 
     def _planned_match_case_names(self, node):
         return self._pattern_bound_names(node.target.pattern)

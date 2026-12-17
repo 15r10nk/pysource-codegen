@@ -302,46 +302,6 @@ class StdGenerator(AstGenerator):
         self.rand.shuffle(names)
         return frozenset(names[: self.rand.randint(0, len(names))])
 
-    def _pattern_bound_names(self, node: ast.AST | None) -> frozenset[str]:
-        """Return captures, rejecting duplicate bindings and inconsistent ORs."""
-        if sys.version_info < (3, 10) or node is None:
-            return frozenset()
-
-        if isinstance(node, ast.MatchOr):
-            if len(node.patterns) < 2:
-                raise Invalid("OR patterns require at least two alternatives")
-            names = self._pattern_bound_names(node.patterns[0])
-            if any(self._pattern_bound_names(p) != names for p in node.patterns[1:]):
-                raise Invalid("OR alternatives bind different names")
-            return names
-
-        patterns: list[ast.AST] = []
-        binding = None
-        if isinstance(node, ast.MatchAs):
-            patterns = [] if node.pattern is None else [node.pattern]
-            binding = node.name
-        elif isinstance(node, ast.MatchStar):
-            binding = node.name
-        elif isinstance(node, ast.MatchMapping):
-            patterns = list(node.patterns)
-            binding = node.rest
-        elif isinstance(node, ast.MatchClass):
-            patterns = [*node.patterns, *node.kwd_patterns]
-        elif isinstance(node, ast.MatchSequence):
-            patterns = list(node.patterns)
-
-        used: set[str] = set()
-        for pattern in patterns:
-            captures = self._pattern_bound_names(pattern)
-            if used & captures:
-                raise Invalid("A pattern binds the same name more than once")
-            used.update(captures)
-        if binding is not None:
-            if binding in used:
-                raise Invalid("A pattern binds the same name more than once")
-            used.add(binding)
-        return frozenset(used)
-
     def _remaining_pattern_names(self, context: Context) -> frozenset[str]:
         return context.match_required_names - context.match_used_names
 
@@ -1402,10 +1362,8 @@ class StdGenerator(AstGenerator):
             (attr, child.parent_attr_index) in context.match_capture_slots
             or kind in ("MatchOr", "match_case")
         ):
-            actual = self._pattern_bound_names(value)
-            if actual != child_context.match_required_names:
+            if child_context.match_used_names != child_context.match_required_names:
                 raise Invalid("Pattern does not bind its assigned capture names")
-            child_context.match_used_names = actual
 
         context.match_required_names = (
             context.match_required_names | child_context.match_required_names
