@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .ast_info import comprehensions
 from ._limits import BlockCost
 from ._limits import compiler_profile as profile
 
@@ -25,8 +26,11 @@ _MINIMUM_BLOCKS = {
     "TryStar": BlockCost(2, 2),
 }
 _SCOPES = ("FunctionDef", "AsyncFunctionDef", "Lambda", "ClassDef")
-_COMPREHENSIONS = ("ListComp", "SetComp", "DictComp", "GeneratorExp")
 _CLEANUP_NODES = ("Name", "Yield", "YieldFrom", "Await")
+
+CHECK_NODES = {*_MINIMUM_BLOCKS, *_CLEANUP_NODES}
+PREPARE_NODES = {*CHECK_NODES, *_SCOPES, *comprehensions, "comprehension"}
+STATEMENT_NODES = {*_MINIMUM_BLOCKS, "withitem", "ExceptHandler"}
 
 
 @dataclass(eq=False)
@@ -184,7 +188,7 @@ def _prepare_scope(name: str, context: Context) -> None:
                 else BlockCost()
             ),
         )
-    elif name in _COMPREHENSIONS:
+    elif name in comprehensions:
         inline = profile.inline_comprehensions and name != "GeneratorExp"
         cost = profile.generator_expression if name == "GeneratorExp" else BlockCost()
         inner = context.blocks.enter() if inline else BlockBudget(cost=cost, peak=cost)
@@ -207,8 +211,7 @@ def _prepare_scope(name: str, context: Context) -> None:
         plan.loops.append(context.blocks)
 
 
-def prepare(node: NodeRef, context: Context, attr_length) -> bool:
-    name = type(node.node).__name__
+def prepare(node: NodeRef, name: str, context: Context, attr_length) -> bool:
     minimum = _MINIMUM_BLOCKS.get(name)
     if minimum is None:
         if name in _CLEANUP_NODES:
@@ -228,35 +231,32 @@ def prepare(node: NodeRef, context: Context, attr_length) -> bool:
     return True
 
 
-def _child_scope(
-    context: Context,
-    child: Context,
-    node: NodeRef,
-    position: tuple[str, str],
-    in_annotation_scope: bool,
-) -> None:
-    """Select a child's compiler scope before charging its statement frames."""
-    name, attr = position
-    if name in _SCOPES and attr == "body":
-        assert context.block_body is not None
-        child.blocks = context.block_body
-        child.block_comprehension = None
-    elif in_annotation_scope:
-        child.blocks = BlockBudget()
-        child.block_comprehension = None
-    elif name == "comprehension" and attr == "iter":
-        assert context.block_comprehension is not None
-        plan = context.block_comprehension
-        if node.parent_attr_index == 0:
-            child.blocks = plan.outer
-            child.block_comprehension = plan.enclosing
-        else:
-            assert context.blocks.parent is not None
-            child.blocks = context.blocks.parent
-    elif name in _COMPREHENSIONS and attr != "generators":
-        assert context.block_comprehension is not None
-        plan = context.block_comprehension
-        child.blocks = plan.loops[-1] if plan.loops else plan.inner
+def enter_body(ctx: Context) -> None:
+    assert ctx.block_body is not None
+    ctx.blocks = ctx.block_body
+    ctx.block_comprehension = None
+
+
+def enter_annotation(ctx: Context) -> None:
+    ctx.blocks = BlockBudget()
+    ctx.block_comprehension = None
+
+
+def enter_iterable(ctx: Context, index: int | None) -> None:
+    plan = ctx.block_comprehension
+    assert plan is not None
+    if index == 0:
+        ctx.blocks = plan.outer
+        ctx.block_comprehension = plan.enclosing
+    else:
+        assert ctx.blocks.parent is not None
+        ctx.blocks = ctx.blocks.parent
+
+
+def enter_result(ctx: Context) -> None:
+    plan = ctx.block_comprehension
+    assert plan is not None
+    ctx.blocks = plan.loops[-1] if plan.loops else plan.inner
 
 
 def _statement_cost(node: NodeRef, position: tuple[str, str]) -> BlockCost | None:
@@ -294,14 +294,7 @@ def _statement_cost(node: NodeRef, position: tuple[str, str]) -> BlockCost | Non
     return BlockCost(cost, cost) if cost else None
 
 
-def before(
-    context: Context,
-    child: Context,
-    node: NodeRef,
-    position: tuple[str, str],
-    in_annotation_scope: bool,
-) -> bool:
-    _child_scope(context, child, node, position, in_annotation_scope)
+def enter_statement(child: Context, node: NodeRef, position: tuple[str, str]) -> bool:
     cost = _statement_cost(node, position)
     if cost is not None:
         if not child.blocks.fits(cost):

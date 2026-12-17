@@ -415,7 +415,9 @@ class StdGenerator(AstGenerator):
         attr_length: Callable[[str], int],
     ) -> None:
         kind = type(node.node).__name__
-        if not _blocks.prepare(node, context, attr_length):
+        if kind in _blocks.PREPARE_NODES and not _blocks.prepare(
+            node, kind, context, attr_length
+        ):
             raise Invalid("Compiler block limit exceeded")
         context.match_capture_slots = ()
         prepare = self._preparations.get(kind)
@@ -823,7 +825,9 @@ class StdGenerator(AstGenerator):
         par = node.parent
         assert par is not None
 
-        if not _blocks.allowed(node, child_name, context):
+        if child_name in _blocks.CHECK_NODES and not _blocks.allowed(
+            node, child_name, context
+        ):
             raise Invalid("Compiler block limit exceeded")
         if child_name in ("Break", "Continue") and not context.in_loop:
             raise Invalid
@@ -1239,6 +1243,7 @@ class StdGenerator(AstGenerator):
         if attr != "body":
             return
 
+        _blocks.enter_body(ctx)
         ctx.function = (
             ctx.body_function if kind in ("FunctionDef", "AsyncFunctionDef") else None
         )
@@ -1283,6 +1288,7 @@ class StdGenerator(AstGenerator):
             ctx.in_async_context = False
 
         if attr != "generators":
+            _blocks.enter_result(ctx)
             ctx.in_comprehension_target = False
             ctx.in_comprehension_scope = True
             ctx.in_ann_assign_annotation = False
@@ -1296,6 +1302,7 @@ class StdGenerator(AstGenerator):
     @staticmethod
     def _clause_context(ctx: Context, node: NodeRef, attr: str) -> None:
         if attr == "iter":
+            _blocks.enter_iterable(ctx, node.parent_attr_index)
             ctx.in_comprehension_iter = True
             # Only the first iterable belongs to the surrounding scope.
             if node.parent_attr_index == 0:
@@ -1310,7 +1317,7 @@ class StdGenerator(AstGenerator):
     @staticmethod
     def _annotation_context(
         ctx: Context, node: NodeRef, position: tuple[str, str]
-    ) -> bool:
+    ) -> None:
         generic = py312plus and _is_generic_annotation(node, position)
         if generic or position in _type_scope_fields:
             ctx.in_type_scope = True
@@ -1336,8 +1343,7 @@ class StdGenerator(AstGenerator):
 
         if annotation_scope(node, position, compiler_profile):
             ctx.function = None
-            return True
-        return False
+            _blocks.enter_annotation(ctx)
 
     @staticmethod
     def _target_context(ctx: Context, node: NodeRef, position: tuple[str, str]) -> None:
@@ -1384,9 +1390,8 @@ class StdGenerator(AstGenerator):
         elif attr == "body" and kind in ("For", "While", "AsyncFor"):
             ctx.in_loop = True
 
-        in_annotation_scope = False
         if kind in _annotation_owners:
-            in_annotation_scope = self._annotation_context(ctx, node, position)
+            self._annotation_context(ctx, node, position)
 
         if py310plus and (
             position == ("match_case", "pattern")
@@ -1410,7 +1415,9 @@ class StdGenerator(AstGenerator):
             ctx.fstring_value_depth += 1
 
         self._target_context(ctx, node, position)
-        if not _blocks.before(context, ctx, node, position, in_annotation_scope):
+        if kind in _blocks.STATEMENT_NODES and not _blocks.enter_statement(
+            ctx, node, position
+        ):
             raise Invalid("Compiler block limit exceeded")
         return ctx
 
