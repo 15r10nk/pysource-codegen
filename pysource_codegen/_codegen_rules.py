@@ -1182,6 +1182,17 @@ class StdGenerator(AstGenerator):
                 if value in used_names:
                     raise Invalid("Duplicate parameter, keyword or pattern attribute")
                 used_names.add(value)
+        if attr == "names" and kind == "Global" and context.function is not None:
+            assert context.function.global_names is not None
+            context.function.global_names.add(value)
+        if attr == "target" and kind == "NamedExpr" and context.function is not None:
+            names = context.function.global_names
+            if (
+                names
+                and value.id in names
+                and not _blocks.binding_cleanup(context, apply=True)
+            ):
+                raise Invalid("Global walrus exceeds compiler block limit")
         # A declaration may precede an annotation of the same name.
         if attr == "simple" and value and isinstance(parent, ast.AnnAssign):
             if isinstance(parent.target, ast.Name):
@@ -1302,6 +1313,12 @@ class StdGenerator(AstGenerator):
             return True
         if attr == "names":
             context.scope.has_declarations = True
+            if (
+                not self.replay_names
+                and isinstance(node.node, ast.Global)
+                and context.function is not None
+            ):
+                context.function.global_names = None
             return not self.replay_names
 
         assert attr == "id" and isinstance(node.node, ast.Name)

@@ -50,6 +50,8 @@ class FunctionState:
     has_value_return: bool = False
     has_yield: bool = False
     has_annotation_await: bool = False
+    # None while global names are pending until scope completion.
+    global_names: set[str] | None = field(default_factory=set)
 
     @property
     def is_async_generator(self) -> bool:

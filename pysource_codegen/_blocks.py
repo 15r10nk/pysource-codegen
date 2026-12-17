@@ -26,7 +26,7 @@ _MINIMUM_BLOCKS = {
     "Try": BlockCost(1, 1),
     "TryStar": BlockCost(2, 2),
 }
-_CLEANUP_NODES = ("Name", "Yield", "YieldFrom", "Await")
+_CLEANUP_NODES = ("Name", "NamedExpr", "Yield", "YieldFrom", "Await")
 
 CHECK_NODES = {*_MINIMUM_BLOCKS, *_CLEANUP_NODES}
 PREPARE_NODES = {*CHECK_NODES, *comprehensions, "comprehension"}
@@ -124,10 +124,27 @@ class ComprehensionState:
 
 
 def _cleanup(name: str, context: Context, *, apply: bool) -> bool:
-    if name != "Name":
+    if name not in ("Name", "NamedExpr"):
         root = context.blocks.root
         return _reserve_cleanup(root, {root: root.generator_cost}, apply=apply)
 
+    if name == "NamedExpr":
+        # A global walrus saves a binding in each inlined comprehension.
+        # With pending global declarations, reserve room before choosing
+        # the expression. Replay can wait for the actual target name.
+        if context.scope_kind != "module" and (
+            context.function is None or context.function.global_names is not None
+        ):
+            return True
+        return binding_cleanup(context, apply=apply)
+    return binding_cleanup(
+        context,
+        binding=context.in_comprehension_target and context.expr_context is ast.Store,
+        apply=apply,
+    )
+
+
+def binding_cleanup(context: Context, *, binding: bool = True, apply: bool) -> bool:
     plan = context.comprehension
     if plan is None or not plan.inline:
         return True
@@ -135,7 +152,7 @@ def _cleanup(name: str, context: Context, *, apply: bool) -> bool:
     costs = {}
     if plan.class_cleanup is not None:
         costs[plan.class_cleanup] = profile.class_comprehension
-    if context.in_comprehension_target and context.expr_context is ast.Store:
+    if binding:
         # Older compilers save nested bindings in enclosing inlined
         # comprehensions too, including those with empty targets.
         while plan is not None and plan.inline:
