@@ -203,7 +203,10 @@ class Context:
 
 
 class NodeRef:
-    __slots__ = ("parent", "position", "parent_attr_index", "node", "field_length")
+    __slots__ = ("parent", "position", "parent_attr_index", "node", "field_length", "target")
+
+    # During replay this holds the corresponding value in the input tree.
+    target: GeneratedValue
 
     def __init__(
         self,
@@ -228,17 +231,6 @@ class NodeRef:
             else:
                 getattr(owner, attr).append(value)
         self.node = value
-
-    def value_in(self, tree: ast.AST) -> GeneratedValue:
-        """Read the value at this reference's path in another tree."""
-        if self.parent is None:
-            return tree
-
-        parent = self.parent.value_in(tree)
-        value = getattr(parent, self.position[1])
-        if self.parent_attr_index is not None:
-            return value[self.parent_attr_index]
-        return value
 
     def depth(self):
         n = self
@@ -327,8 +319,11 @@ class AstGenerator:
     ) -> None:
         return None
 
-    def generate(self, ast_type_name: str, depth: int = 0) -> ast.AST:
+    def generate(
+        self, ast_type_name: str, depth: int = 0, *, target: ast.AST | None = None
+    ) -> ast.AST:
         root = NodeRef()
+        root.target = target
         context = Context()
         self.generate_impl(root, get_info(ast_type_name), depth, context)
         result = root.node

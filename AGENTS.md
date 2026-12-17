@@ -73,7 +73,7 @@ NodeRef(parent, position, parent_attr_index)
 
 Key methods:
 - `position` — the parent type and field name, shared with the schema.
-- `value_in(tree)` — reads the value at the same path in another tree (used by `AstChecker`).
+- `target` — during replay, the input value at this position. The checker reads it once from the parent before generating each child.
 - `place(value)` — store the selected value at the reference's position and keep it available for child generation or field validation.
 
 During list generation, `field_length` records the selected length on the parent
