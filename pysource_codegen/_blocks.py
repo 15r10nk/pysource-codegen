@@ -6,7 +6,7 @@ reserve cleanup frames for earlier siblings without rescanning their ASTs.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .ast_info import comprehensions
@@ -117,7 +117,8 @@ class ComprehensionBudget:
     enclosing: ComprehensionBudget | None
     inline: bool
     class_cleanup: BlockBudget | None
-    loops: list[BlockBudget] = field(default_factory=list)
+    # Earlier loops are reachable through the block parent chain.
+    last_loop: BlockBudget | None = None
 
 
 def _cleanup_costs(
@@ -202,8 +203,8 @@ def _prepare_scope(name: str, context: Context) -> None:
         context.blocks = inner
     elif name == "comprehension" and context.block_comprehension is not None:
         plan = context.block_comprehension
-        context.blocks = BlockBudget(parent=plan.loops[-1] if plan.loops else plan.inner)
-        plan.loops.append(context.blocks)
+        context.blocks = BlockBudget(parent=plan.last_loop or plan.inner)
+        plan.last_loop = context.blocks
 
 
 def prepare(node: NodeRef, name: str, context: Context, attr_length) -> bool:
@@ -251,7 +252,7 @@ def enter_iterable(ctx: Context, index: int | None) -> None:
 def enter_result(ctx: Context) -> None:
     plan = ctx.block_comprehension
     assert plan is not None
-    ctx.blocks = plan.loops[-1] if plan.loops else plan.inner
+    ctx.blocks = plan.last_loop or plan.inner
 
 
 def _statement_cost(node: NodeRef, position: tuple[str, str]) -> BlockCost | None:
