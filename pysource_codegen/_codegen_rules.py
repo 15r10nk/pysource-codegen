@@ -99,7 +99,7 @@ def _is_future_import(node: ast.AST) -> bool:
     )
 
 
-def _future_import_allowed(node: NodeRef) -> bool:
+def _future_import_position(node: NodeRef) -> bool:
     assert isinstance(node.node, ast.ImportFrom)
     if node.parent is None or node.position != ("Module", "body"):
         return False
@@ -116,7 +116,7 @@ def _future_import_allowed(node: NodeRef) -> bool:
             and isinstance(previous.value.value, str)
         ):
             return False
-    return all(alias.name in __future__.all_feature_names for alias in node.node.names)
+    return True
 
 
 def _minimum_import_level(node: ast.ImportFrom) -> int:
@@ -142,6 +142,7 @@ def _is_generic_annotation(node: NodeRef, position: tuple[str, str]) -> bool:
     ) and bool(getattr(node.node, "type_params", ()))
 
 
+_load_names = (*identifier_pool(), "__debug__")
 _reserved_bindings = {
     ("FunctionDef", "name"),
     ("AsyncFunctionDef", "name"),
@@ -572,6 +573,29 @@ class StdGenerator(AstGenerator):
             return EscapeFreeConstants(allow_newlines=context.fstring_value_depth == 1)
         return None
 
+    def _module_name(self) -> str:
+        names = identifier_pool()
+        name = self.rand.choice(names)
+        if self.rand.choice((False, True)):
+            name += "." + self.rand.choice(names)
+        return name
+
+    def _import_name(self, alias: NodeRef, context: Context) -> str:
+        assert isinstance(alias.node, ast.alias)
+        owner = alias.parent
+        if owner is not None and isinstance(owner.node, ast.ImportFrom):
+            if owner.node.module == "__future__":
+                return self.rand.choice(("annotations", "division"))
+            if (
+                context.scope_kind == "module"
+                and owner.lengths["names"] == 1
+                and alias.node.asname is None
+                and self.rand.choice((False, True))
+            ):
+                return "*"
+            return self.rand.choice(identifier_pool())
+        return self._module_name()
+
     def choose_builtin(
         self, child: NodeRef, info: BuiltinNodeType, context: Context
     ) -> GeneratedValue:
@@ -582,6 +606,16 @@ class StdGenerator(AstGenerator):
                     raise Invalid("Expected one capture name")
                 (name,) = context.pending_captures
                 return name
+            if position == ("ImportFrom", "module"):
+                assert child.parent is not None
+                if _future_import_position(child.parent) and self.rand.choice((False, True)):
+                    return "__future__"
+                return self._module_name()
+            if position == ("alias", "name"):
+                assert child.parent is not None
+                return self._import_name(child.parent, context)
+            if position == ("Name", "id") and context.expr_context == "Load":
+                return self.rand.choice(_load_names)
             used_names = _identifier_names(position, context)
             names = (
                 available_identifiers(used_names)
@@ -596,6 +630,8 @@ class StdGenerator(AstGenerator):
             assert child.parent is not None
             node = child.parent.node
             assert isinstance(node, ast.ImportFrom)
+            if node.module == "__future__":
+                return 0
             minimum = _minimum_import_level(node)
             if minimum and not self.use():
                 minimum = 0
@@ -1150,7 +1186,10 @@ class StdGenerator(AstGenerator):
             if not isinstance(value, int) or value < _minimum_import_level(parent):
                 raise Invalid("Invalid relative import level")
             if self.use(
-                _is_future_import(parent) and not _future_import_allowed(node)
+                _is_future_import(parent) and (
+                    not _future_import_position(node)
+                    or any(a.name not in __future__.all_feature_names for a in parent.names)
+                )
             ):
                 raise Invalid("Invalid future import position or feature")
         if value == "__debug__":
