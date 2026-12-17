@@ -11,6 +11,8 @@ from typing import ClassVar
 from . import _blocks
 from .ast_info import comprehensions
 from ._declarations import ScopeDeclarations
+from ._values import available_identifiers
+from ._values import identifier_pool
 from ._values import StringValues
 from ._values import EscapeFreeConstants
 from ._values import FiniteValues
@@ -298,7 +300,7 @@ class StdGenerator(AstGenerator):
         return condition
 
     def _planned_match_case_names(self, node: NodeRef) -> frozenset[str]:
-        names = [f"name_{i}" for i in range(6)]
+        names = list(identifier_pool())
         self.rand.shuffle(names)
         return frozenset(names[: self.rand.randint(0, len(names))])
 
@@ -725,14 +727,7 @@ class StdGenerator(AstGenerator):
             return
         used_names = _identifier_names(position, context)
         if used_names is not None and self.use():
-            # Keep at least six candidates even when more names are in use.
-            # This sampling pool does not restrict which names the checker accepts.
-            identifier_candidates = [
-                f"name_{i}"
-                for i in range(len(used_names) + 6)
-                if f"name_{i}" not in used_names
-            ]
-            child.place(self.rand.choice(identifier_candidates))
+            child.place(self.rand.choice(available_identifiers(used_names)))
             return
         if position == ("ImportFrom", "level"):
             assert child.parent is not None
@@ -1500,7 +1495,7 @@ class StdGenerator(AstGenerator):
     def _choose_walrus_name(self, allowed: Callable[[str], bool]) -> str:
         # Keep the ordinary identifier pool when possible, extending it when
         # every usual name is taken by iteration targets.
-        candidates = [f"name_{i}" for i in range(6)]
+        candidates = identifier_pool()
         available = [name for name in candidates if allowed(name)]
         if self.use(len(available) != len(candidates)):
             if not available:

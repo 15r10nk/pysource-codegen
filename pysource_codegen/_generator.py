@@ -18,6 +18,7 @@ from .types import BuiltinNodeType
 from .types import Field
 from .types import NodeType
 from .types import UnionNodeType
+from ._values import identifier_pool
 from ._values import sample_constant
 from ._values import Values
 
@@ -499,7 +500,7 @@ class AstGenerator:
 
         result: str | int | float | bytes | bool | None
         if info.kind == "identifier":
-            result = f"name_{self.rand.randint(0,5)}"
+            result = self.rand.choice(identifier_pool())
         elif info.kind == "int":
             result = self.rand.randint(0, 5)
         elif info.kind == "string":

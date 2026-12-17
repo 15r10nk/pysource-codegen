@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import math
 from random import Random
 from typing import Generic
@@ -10,6 +11,17 @@ from typing import TypeVar
 
 
 T = TypeVar("T", covariant=True)
+
+
+@lru_cache
+def identifier_pool(extra: int = 0) -> tuple[str, ...]:
+    """Names used for sampling. Replay accepts arbitrary valid identifiers."""
+    return tuple(f"name_{i}" for i in range(6 + extra))
+
+
+def available_identifiers(excluded: set[str]) -> list[str]:
+    """Leave at least six candidates even if every excluded name is in the pool."""
+    return [name for name in identifier_pool(len(excluded)) if name not in excluded]
 
 
 class Values(Protocol[T]):

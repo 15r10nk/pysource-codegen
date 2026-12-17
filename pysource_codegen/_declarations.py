@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from ._generator import Invalid
 from ._scopes import CompilerOrderTransformer, defaults, visit_walrus_bindings
 from ._utils import arguments
+from ._values import available_identifiers
 
 
 class ScopeDeclarations(CompilerOrderTransformer):
@@ -89,10 +90,7 @@ class ScopeDeclarations(CompilerOrderTransformer):
         forbidden = self.used_names | self.used_nonlocals
         if not hasattr(node, "names"):
             forbidden |= self.annotated_names
-            candidates = [f"name_{i}" for i in range(len(forbidden) + 6)]
-            node.names = self.choose_names(
-                [name for name in candidates if name not in forbidden]
-            )
+            node.names = self.choose_names(available_identifiers(forbidden))
         if not node.names or any(name in forbidden for name in node.names):
             raise Invalid("Invalid global declaration")
         self.used_globals.update(node.names)
