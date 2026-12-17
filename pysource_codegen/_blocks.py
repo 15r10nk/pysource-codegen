@@ -42,7 +42,6 @@ class BlockBudget:
     peak: BlockCost = BlockCost()
     generator_cost: BlockCost = BlockCost()
     class_scope: bool = False
-    class_cleanup: bool = False
 
     @property
     def available(self) -> BlockCost:
@@ -122,6 +121,7 @@ class ComprehensionBudget:
     enclosing: ComprehensionBudget | None
     inline: bool
     can_async: bool
+    class_cleanup: BlockBudget | None
     loops: list[BlockBudget] = field(default_factory=list)
 
 
@@ -131,17 +131,14 @@ def _cleanup_costs(
     if name in ("Yield", "YieldFrom", "Await"):
         root = context.blocks.root
         return {root: root.generator_cost}
-    if name != "Name":
+    plan = context.block_comprehension
+    if plan is None or not plan.inline:
         return {}
 
     costs = {}
-    current: BlockBudget | None = context.blocks
-    while current is not None:
-        if current.class_cleanup:
-            costs[current] = profile.class_comprehension
-        current = current.parent
-    plan = context.block_comprehension
-    if plan is not None and plan.inline:
+    if plan.class_cleanup is not None:
+        costs[plan.class_cleanup] = profile.class_comprehension
+    if context.expr_context == "Store":
         ref = node
         while ref.parent is not None:
             signature = ref.position
@@ -192,17 +189,21 @@ def _prepare_scope(name: str, context: Context) -> None:
         inline = profile.inline_comprehensions and name != "GeneratorExp"
         cost = profile.generator_expression if name == "GeneratorExp" else BlockCost()
         inner = context.blocks.enter() if inline else BlockBudget(cost=cost, peak=cost)
-        inner.class_cleanup = (
-            inline
-            and context.blocks.root.class_scope
-            and context.block_comprehension is None
-        )
+        enclosing = context.block_comprehension
+        # An inlined comprehension shares the outer class cleanup region.
+        class_cleanup = None
+        if inline:
+            if enclosing is not None:
+                class_cleanup = enclosing.class_cleanup
+            elif context.blocks.root.class_scope:
+                class_cleanup = inner
         context.block_comprehension = ComprehensionBudget(
             context.blocks,
             inner,
-            context.block_comprehension,
+            enclosing,
             inline,
             name == "GeneratorExp" or context.in_async_context,
+            class_cleanup,
         )
         context.blocks = inner
     elif name == "comprehension" and context.block_comprehension is not None:
