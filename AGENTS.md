@@ -222,14 +222,14 @@ The production subclass.  Contains all the rules that make the generated code co
 
 A deterministic checker built on top of `StdGenerator`.  Given an existing `tree`, it "generates" by always choosing the same node as the target tree, then checks that the result equals the target.  This verifies that the tree satisfies all `StdGenerator` rules without randomness:
 
-- `choose_child_type` checks the target type against the union and `child_allowed`, raising `_InvalidTree` if either check fails.
+- `choose_child_type` checks the target type against the union and `child_allowed`, raising `Invalid` if either check fails.
 - `choose_list_length` reads lengths directly from the target tree. Replay uses the shared length for linked fields and the final comparison checks that all target fields match it.
 - `choose_placement` checks whether the target field is actually `None` and validates that decision against the shared `allowed_placements` rules.
 - `_choose_match_names` reads capture allocations from the target; the inherited `_split_required_match_names` validates them using the same bounds as random generation.
 - `generate_BuiltinNodeType` checks the builtin type and any shared
   `builtin_values` restrictions before copying the leaf value
   from the target.
-- Invalid trees (wrong lengths, missing attributes, etc.) surface as `_InvalidTree`, `AttributeError`, or `IndexError` → `check()` returns `False`.
+- Invalid trees (wrong lengths, missing attributes, etc.) surface as `Invalid`, `AttributeError`, or `IndexError` → `check()` returns `False`.
 
 ### `is_valid_ast`  (`_codegen.py`)
 

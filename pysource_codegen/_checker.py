@@ -10,17 +10,13 @@ from pysource_codegen._generator import Placement
 from pysource_codegen._utils import equal_ast
 
 
-class _InvalidTree(Exception):
-    pass
-
-
 class AstChecker(StdGenerator):
     replay_names = True
 
     def check(self, tree: ast.AST, print=lambda *a: None) -> bool:
         try:
             new_tree = self.generate(type(tree).__name__, target=tree)
-        except (_InvalidTree, AttributeError, IndexError, Invalid):
+        except (Invalid, AttributeError, IndexError):
             return False
         return equal_ast(tree, new_tree, print)
 
@@ -54,7 +50,7 @@ class AstChecker(StdGenerator):
             chosen not in info.options
             or not self.child_allowed(child, info.name, chosen, context)
         ):
-            raise _InvalidTree()
+            raise Invalid
 
         return chosen
 
@@ -72,7 +68,7 @@ class AstChecker(StdGenerator):
     def choose_placement(self, child: NodeRef, context: Context) -> Placement:
         placement = Placement.NONE if child.target is None else Placement.CHILD
         if placement not in self.allowed_placements(child, context):
-            raise _InvalidTree()
+            raise Invalid
         return placement
 
     def generate_BuiltinNodeType(self, child, info, context):
@@ -83,8 +79,8 @@ class AstChecker(StdGenerator):
             info.kind in ("identifier", "string")
             and not isinstance(target_value, str)
         ) or (info.kind == "int" and not isinstance(target_value, int)):
-            raise _InvalidTree()
+            raise Invalid
         values = self.builtin_values(child, context)
         if values is not None and not values.accepts(target_value):
-            raise _InvalidTree()
+            raise Invalid
         child.place(target_value)
