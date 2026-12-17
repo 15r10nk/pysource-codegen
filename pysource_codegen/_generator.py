@@ -237,21 +237,26 @@ class NodeRef:
 
 
 _child_weights = {"Expr": 30}
+_terminal_preferences = (
+    "Name", "MatchValue", "MatchSingleton", "Constant", "MatchAs", "Pass"
+)
 
 
 @lru_cache
-def _weighted_options(options: tuple[str, ...]) -> tuple[str, ...]:
-    """Give each alternative one entry per unit of sampling weight."""
+def _weighted_options(options: tuple[str, ...], stop: bool) -> tuple[str, ...]:
+    """Prefer a terminal at the growth limit, otherwise apply sampling weights."""
+    if len(options) == 1:
+        return options
+    if stop:
+        for name in _terminal_preferences:
+            if name in options:
+                return (name,)
     return tuple(
         name for name in options for _ in range(_child_weights.get(name, 1))
     )
 
 
 class AstGenerator:
-    terminal_preferences = (
-        "Name", "MatchValue", "MatchSingleton", "Constant", "MatchAs", "Pass"
-    )
-
     def __init__(
         self,
         seed: int | float | str | bytes | bytearray | None = None,
@@ -459,13 +464,8 @@ class AstGenerator:
         return True
 
     def _draw_child_type(self, options: tuple[str, ...], stop: bool) -> str:
-        if len(options) == 1:
-            return options[0]
-        if stop:
-            for name in self.terminal_preferences:
-                if name in options:
-                    return name
-        return self.rand.choice(_weighted_options(options))
+        choices = _weighted_options(options, stop)
+        return choices[0] if len(choices) == 1 else self.rand.choice(choices)
 
     def choose_child_type(
         self,
