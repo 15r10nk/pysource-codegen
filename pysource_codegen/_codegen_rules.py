@@ -1300,7 +1300,14 @@ class StdGenerator(AstGenerator):
         if not py310plus or not child_context.in_match_case_pattern:
             return
 
-        if child.position in _match_bindings:
+        if child.position in (("MatchClass", "cls"), ("MatchValue", "value")):
+            # At the start of a pattern, _ is a wildcard. Mapping keys
+            # and attributes after a dot allow it as an ordinary name.
+            while isinstance(value, ast.Attribute):
+                value = value.value
+            if isinstance(value, ast.Name) and value.id == "_":
+                raise Invalid("A wildcard cannot start a class or value pattern")
+        elif child.position in _match_bindings:
             if value == "_":
                 raise Invalid("The wildcard cannot bind a capture name")
             expected = set() if value is None else {value}
