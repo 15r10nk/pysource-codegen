@@ -1,10 +1,9 @@
 import ast
-import copy
 import sys
 import warnings
 import pickle
 import subprocess
-from typing import Callable
+from typing import Callable, TypeVar
 
 from pysource_codegen._limits import compiler_profile
 from pysource_codegen._utils import equal_ast
@@ -53,24 +52,21 @@ compile(ast.fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)
     return True
 
 
-def _copy_tree(tree: ast.Module) -> ast.Module:
+_Node = TypeVar("_Node", bound=ast.AST)
+
+
+def _copy_tree(node: _Node) -> _Node:
     """Copy AST fields and lists, sharing immutable leaves and source locations."""
-
-    def clone(node: ast.AST) -> ast.AST:
-        # Bypass constructors. Some 3.15 releases cannot reconstruct a
-        # keyword with an implicit arg=None via deepcopy or pickle.
-        result = type(node).__new__(type(node))
-        vars(result).update(vars(node))
-        for field, value in ast.iter_fields(node):
-            if isinstance(value, ast.AST):
-                value = clone(value)
-            elif isinstance(value, list):
-                value = [clone(x) if isinstance(x, ast.AST) else x for x in value]
-            setattr(result, field, value)
-        return result
-
-    result = clone(tree)
-    assert isinstance(result, ast.Module)
+    # Bypass constructors. Some 3.15 releases cannot reconstruct a
+    # keyword with an implicit arg=None via deepcopy or pickle.
+    result = type(node).__new__(type(node))
+    vars(result).update(vars(node))
+    for field, value in ast.iter_fields(node):
+        if isinstance(value, ast.AST):
+            value = _copy_tree(value)
+        elif isinstance(value, list):
+            value = [_copy_tree(x) if isinstance(x, ast.AST) else x for x in value]
+        setattr(result, field, value)
     return result
 
 
@@ -142,7 +138,7 @@ def _valid_nodes(tree: ast.Module, add_detail: Callable[..., None]) -> bool:
                 body=[
                     ast.AnnAssign(
                         target=ast.Name(id="a", ctx=ast.Store()),
-                        annotation=copy.deepcopy(node.annotation),
+                        annotation=_copy_tree(node.annotation),
                         value=ast.Constant(value=None),
                         simple=1,
                     )
