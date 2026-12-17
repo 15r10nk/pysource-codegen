@@ -331,7 +331,6 @@ class AstGenerator:
         node: NodeRef,
         attrs: tuple[str, ...],
         context: Context,
-        stop: bool,
         minimum: int,
         maximum: int | None,
     ) -> int:
@@ -340,7 +339,7 @@ class AstGenerator:
             # Keep every number of trailing positional defaults equally likely.
             assert maximum is not None
             return self.rand.randint(minimum, maximum)
-        if stop or maximum == minimum:
+        if node.stop or maximum == minimum:
             return minimum
 
         if isinstance(node.node, ast.Module) and attr == "body":
@@ -406,9 +405,7 @@ class AstGenerator:
             minimum, maximum = self.attr_length_bounds(node, attr, context)
             if maximum is not None and maximum < minimum:
                 raise Invalid("No allowed list length")
-            length = self.choose_list_length(
-                node, attrs, context, node.stop, minimum, maximum
-            )
+            length = self.choose_list_length(node, attrs, context, minimum, maximum)
             if length < minimum or (maximum is not None and length > maximum):
                 raise Invalid(f"Invalid list length for {info.ast_type.__name__}.{attr}")
             lengths[attr] = length

@@ -100,7 +100,7 @@ Abstract base class for generation.  Subclasses override hooks:
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
 | `prepare_optional_child(child, context)` | Record an optional child decision before generating its contents |
 | `choose_placement(child, context)` | Sample an allowed placement or replay the input choice |
-| `choose_list_length(node, attrs, context, stop, minimum, maximum)` | Sample a list length or read it from the target during replay. The shared traversal checks bounds and caches one length per linked group. |
+| `choose_list_length(node, attrs, context, minimum, maximum)` | Sample a list length or read it from the target during replay. The shared traversal checks bounds and caches one length per linked group. |
 
 For unions, `generate_impl` resolves the type through `choose_child_type` before
 dispatching to the concrete node or builtin value. A union and its selected

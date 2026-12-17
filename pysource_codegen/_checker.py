@@ -62,7 +62,6 @@ class AstChecker(StdGenerator):
         node: NodeRef,
         attrs: tuple[str, ...],
         context: Context,
-        stop: bool,
         minimum: int,
         maximum: int | None,
     ) -> int:

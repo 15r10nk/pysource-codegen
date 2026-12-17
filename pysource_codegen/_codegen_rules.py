@@ -1552,11 +1552,10 @@ class StdGenerator(AstGenerator):
         node: NodeRef,
         attrs: tuple[str, ...],
         context: Context,
-        stop: bool,
         minimum: int,
         maximum: int | None,
     ) -> int:
-        length = super().choose_list_length(node, attrs, context, stop, minimum, maximum)
+        length = super().choose_list_length(node, attrs, context, minimum, maximum)
         # Reserve a slot for captures when sampling. Replay uses the input
         # shape because other pattern fields can provide those captures.
         if length == 0 and (
