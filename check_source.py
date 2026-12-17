@@ -31,6 +31,7 @@ from rich.progress import TimeElapsedColumn
 from rich.progress import TimeRemainingColumn
 
 from pysource_codegen._codegen import is_valid_ast
+from pysource_minimize import CouldNotMinimize
 from pysource_minimize import minimize
 from tests._validation import is_valid_python
 
@@ -64,12 +65,25 @@ def minimize_source_issue(
     # rather than allowing minimization to switch to the opposite mismatch.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
-        return minimize(
-            source,
-            lambda candidate: source_outcomes(candidate) == original,
-            compilable=False,
-            progress_callback=progress_callback,
-        )
+        try:
+            return minimize(
+                source,
+                lambda candidate: source_outcomes(candidate) == original,
+                compilable=False,
+                progress_callback=progress_callback,
+            )
+        except CouldNotMinimize:
+            # An unparser bug can erase the mismatch before minimization
+            # starts. Keep the shortest reproducing statement as written,
+            # including escapes and indentation inside multiline strings.
+            lines = source.split("\n")
+            best = source
+            for node in ast.walk(ast.parse(source)):
+                if isinstance(node, ast.stmt) and node.end_lineno is not None:
+                    text = "\n".join(lines[node.lineno - 1 : node.end_lineno]).lstrip()
+                    if len(text) < len(best) and source_outcomes(text) == original:
+                        best = text
+            return best
 
 
 def cache_context() -> str:
