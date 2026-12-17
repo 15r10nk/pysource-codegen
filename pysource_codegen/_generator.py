@@ -110,8 +110,6 @@ class Context:
     allow_irrefutable_pattern: bool = True
     # Whether the enclosing MatchAs still has a capture available for its name.
     match_as_has_name: bool = False
-    # True inside any comprehension node (GeneratorExp/ListComp/SetComp/DictComp)
-    in_comprehension: bool = False
     # The implicit comprehension scope excludes the first iterable expression.
     in_comprehension_scope: bool = False
     # True inside an iteration target in the current comprehension scope.

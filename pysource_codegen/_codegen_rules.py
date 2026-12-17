@@ -764,7 +764,7 @@ class StdGenerator(AstGenerator):
     ) -> None:
         if context.in_comprehension_iter or context.in_comprehension_target:
             raise Invalid
-        if context.in_comprehension and context.scope_kind == "class":
+        if context.in_comprehension_scope and context.scope_kind == "class":
             # SyntaxError: assignment expression within a comprehension cannot be used in a class body
             raise Invalid
         if py312plus and (
@@ -981,7 +981,6 @@ class StdGenerator(AstGenerator):
         ctx.scope_kind = "class" if kind == "ClassDef" else "function"
         ctx.can_await = kind == "AsyncFunctionDef" or ctx.in_unevaluated_annotation
         ctx.in_loop = False
-        ctx.in_comprehension = False
         ctx.in_comprehension_scope = False
         ctx.in_comprehension_target = False
         ctx.in_comprehension_in_type_scope = False
@@ -1011,7 +1010,6 @@ class StdGenerator(AstGenerator):
         ctx.in_restricted_annotation = False
 
     def _comprehension_context(self, ctx: Context, kind: str, attr: str) -> None:
-        ctx.in_comprehension = True
         if ctx.in_type_scope:
             ctx.in_comprehension_in_type_scope = True
         if attr != "generators":
