@@ -4,7 +4,7 @@ import ast
 import sys
 from collections.abc import Callable, Sequence
 
-from ._generator import Invalid
+from ._generator import DeferredScope, Invalid
 from ._scopes import CompilerOrderVisitor, defaults, visit_walrus_bindings
 from ._utils import arguments
 from ._values import available_identifiers
@@ -17,9 +17,8 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         self,
         *,
         parameters: set[str],
-        visible: frozenset[str],
+        scope: DeferredScope,
         type_parameters: frozenset[str],
-        annotated_names: set[str],
         is_module_scope: bool,
         separate_annotations: bool,
         choose_names: Callable[[Sequence[str]], list[str]],
@@ -28,14 +27,15 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         self.used_names = set(parameters)
         self.used_nonlocals: set[str] = set()
         self.used_globals: set[str] = set()
-        self.visible = visible
+        self.scope = scope
         self.type_parameters = type_parameters
-        self.annotated_names = annotated_names
+        self.annotated_names = set() if is_module_scope else scope.annotated_names
         self.is_module_scope = is_module_scope
         self.separate_annotations = separate_annotations
         self.choose_names = choose_names
 
     def name_assigned(self, name: str) -> None:
+        name = self.scope.mangle(name)
         self.locals.add(name)
         self.used_names.add(name)
 
@@ -44,7 +44,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             self.name_assigned(node.id)
         elif node.id != "__debug__":
             # Python folds __debug__ loads before collecting symbol uses.
-            self.used_names.add(node.id)
+            self.used_names.add(self.scope.mangle(node.id))
         return node
 
     def search_walrus(self, node: ast.AST) -> None:
@@ -61,18 +61,19 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
     def visit_Nonlocal(self, node: ast.Nonlocal) -> ast.stmt:
         forbidden = self.used_names, self.used_globals, self.type_parameters
         if not hasattr(node, "names"):
-            allowed = self.visible.difference(*forbidden, self.annotated_names)
+            allowed = self.scope.visible.difference(*forbidden, self.annotated_names)
             if not allowed:
                 # The statement is still pending. Complete the slot as Pass.
                 return ast.Pass()
             node.names = self.choose_names(sorted(allowed))
+        symbols = {self.scope.mangle(name) for name in node.names}
         if (
-            not node.names
-            or not self.visible.issuperset(node.names)
-            or any(not names.isdisjoint(node.names) for names in forbidden)
+            not symbols
+            or not self.scope.visible.issuperset(symbols)
+            or any(not names.isdisjoint(symbols) for names in forbidden)
         ):
             raise Invalid("Invalid nonlocal binding")
-        self.used_nonlocals.update(node.names)
+        self.used_nonlocals.update(symbols)
         return node
 
     def visit_Global(self, node: ast.Global) -> ast.stmt:
@@ -80,9 +81,10 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         if not hasattr(node, "names"):
             excluded = self.annotated_names.union(*forbidden)
             node.names = self.choose_names(available_identifiers(excluded))
-        if not node.names or any(not names.isdisjoint(node.names) for names in forbidden):
+        symbols = {self.scope.mangle(name) for name in node.names}
+        if not symbols or any(not names.isdisjoint(symbols) for names in forbidden):
             raise Invalid("Invalid global declaration")
-        self.used_globals.update(node.names)
+        self.used_globals.update(symbols)
         return node
 
     def visit_Import(self, node: ast.Import | ast.ImportFrom) -> ast.stmt:
@@ -90,7 +92,8 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             if alias.name != "*":
                 # DEF_IMPORT provides a binding for nested functions, but does
                 # not count as a prior use or assignment for global/nonlocal.
-                self.locals.add(alias.asname or alias.name.split(".", 1)[0])
+                name = alias.asname or alias.name.split(".", 1)[0]
+                self.locals.add(self.scope.mangle(name))
         return node
 
     visit_ImportFrom = visit_Import
@@ -111,12 +114,10 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             not self.is_module_scope
             and node.simple
             and isinstance(node.target, ast.Name)
-            and (
-                node.target.id in self.used_globals
-                or node.target.id in self.used_nonlocals
-            )
         ):
-            raise Invalid("Cannot annotate a global or nonlocal binding")
+            name = self.scope.mangle(node.target.id)
+            if name in self.used_globals or name in self.used_nonlocals:
+                raise Invalid("Cannot annotate a global or nonlocal binding")
         # A parenthesized name with no value is not a binding.
         if node.simple or node.value is not None or not isinstance(node.target, ast.Name):
             self.visit(node.target)

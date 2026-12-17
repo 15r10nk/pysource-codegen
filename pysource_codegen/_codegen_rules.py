@@ -36,7 +36,6 @@ from .types import BuiltinNodeType
 from .types import Field
 from pysource_codegen._generator import AstGenerator
 from pysource_codegen._generator import Context
-from pysource_codegen._generator import DeferredScope
 from pysource_codegen._generator import FunctionState
 from pysource_codegen._generator import GeneratedValue
 from pysource_codegen._generator import Invalid
@@ -1223,12 +1222,12 @@ class StdGenerator(AstGenerator):
                 used_names.add(value)
         if attr == "names" and kind == "Global" and context.function is not None:
             assert context.function.global_names is not None
-            context.function.global_names.add(value)
+            context.function.global_names.add(context.scope.mangle(value))
         if attr == "target" and kind == "NamedExpr" and context.function is not None:
             names = context.function.global_names
             if (
                 names
-                and value.id in names
+                and context.scope.mangle(value.id) in names
                 and not _blocks.binding_cleanup(context, apply=True)
             ):
                 raise Invalid("Global walrus exceeds compiler block limit")
@@ -1237,7 +1236,7 @@ class StdGenerator(AstGenerator):
             if isinstance(parent.target, ast.Name):
                 if parent.target.id == "__debug__":
                     raise Invalid("Cannot annotate __debug__")
-                context.scope.annotated_names.add(parent.target.id)
+                context.scope.annotated_names.add(context.scope.mangle(parent.target.id))
             if py314plus and context.scope_kind != "function":
                 self._defer_annotation_text(context, parent.annotation)
         if value is not None and (
@@ -1394,7 +1393,9 @@ class StdGenerator(AstGenerator):
         ):
             tree = self._resolve_declarations(tree, context, owner)
         if isinstance(owner, ast.ClassDef) and inherited.bodies:
-            type_params = {param.name for param in getattr(owner, "type_params", ())}
+            type_params = {
+                inherited.mangle(param.name) for param in getattr(owner, "type_params", ())
+            }
             inherited.visible = (inherited.visible - type_params) | _class_cells
 
         if owner is not None:
@@ -1406,7 +1407,7 @@ class StdGenerator(AstGenerator):
             definition = node.node
             assert isinstance(definition, deferred_definitions)
             body_context = enclosing.copy()
-            body_context.scope = DeferredScope(visible=inherited.visible)
+            body_context.scope = inherited.nested(definition)
             # All statements share one function state and block budget.
             self._enter_body(body_context, node.info.name)
             self.generate_field(node, field, body_context, depth)
@@ -1423,16 +1424,17 @@ class StdGenerator(AstGenerator):
     ) -> ast.AST:
         inherited = context.scope
         parameters = (
-            {arg.arg for arg in arguments(owner)}
+            {inherited.mangle(arg.arg) for arg in arguments(owner)}
             if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef))
             else set()
         )
-        type_params = frozenset(param.name for param in getattr(owner, "type_params", ()))
+        type_params = frozenset(
+            inherited.mangle(param.name) for param in getattr(owner, "type_params", ())
+        )
         declarations = ScopeDeclarations(
             parameters=parameters,
-            visible=inherited.visible,
+            scope=inherited,
             type_parameters=type_params,
-            annotated_names=inherited.annotated_names if owner is not None else set(),
             is_module_scope=owner is None,
             separate_annotations=_separate_annotation_scope(context),
             choose_names=self._choose_declaration_names,

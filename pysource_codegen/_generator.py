@@ -69,6 +69,20 @@ class DeferredScope:
     if sys.version_info >= (3, 14):
         annotation_text: list[ast.Interpolation] = field(default_factory=list)
     visible: frozenset[str] = frozenset()
+    private_prefix: str = ""
+
+    def nested(self, definition: ast.AST) -> DeferredScope:
+        prefix = self.private_prefix
+        if isinstance(definition, ast.ClassDef):
+            name = definition.name.lstrip("_")
+            prefix = "_" + name if name else ""
+        return DeferredScope(visible=self.visible, private_prefix=prefix)
+
+    def mangle(self, name: str) -> str:
+        """Use the nearest class's private name for symbol comparisons only."""
+        if self.private_prefix and name.startswith("__") and not name.endswith("__"):
+            return self.private_prefix + name
+        return name
 
 
 @dataclass
