@@ -171,9 +171,8 @@ class Context:
     fstring_format_depth: int = 0
     # Nesting depth of FormattedValue.value in the ancestor chain
     fstring_value_depth: int = 0
-    # True inside the Subscript.slice that belongs to an AnnAssign.target subscript
-    # (including through nested Tuple/List elts).  Starred is a SyntaxError in this
-    # position on py311+ even though it is valid in regular assignment Subscript.slices.
+    # A subscript target without an assigned value forbids starred indices
+    # through nested tuples, but other expressions start their own context.
     in_ann_assign_subscript_slice: bool = False
     # Python 3.12 restricts lambdas and comprehensions in annotations of
     # generic definitions inside classes. Type parameters are generated first.

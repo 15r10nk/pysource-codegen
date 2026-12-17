@@ -1061,12 +1061,10 @@ class StdGenerator(AstGenerator):
             and par.position == ("Subscript", "slice")
         ):
             # Unpacking directly in a subscript requires Python 3.11.
-            # A nested tuple, as in a[(*items,)], is still allowed.
+            # Nested tuples are allowed in ordinary indices such as a[(*xs,), y].
             raise Invalid
-        if py311plus and context.in_ann_assign_subscript_slice:
-            # SyntaxError: can't use starred expression here
-            # On py311+ `a[*x,] = y` is valid but `a[*x,]: T` is not.
-            raise Invalid
+        if context.in_ann_assign_subscript_slice:
+            raise Invalid("Starred index in an annotated assignment without a value")
 
     def check_child_Yield(
         self,
@@ -1301,6 +1299,10 @@ class StdGenerator(AstGenerator):
     def _target_context(ctx: Context, node: NodeRef, position: tuple[str, str]) -> None:
         kind, attr = position
         if attr == "elts" and kind in ("Tuple", "List"):
+            # A tuple continues the index list. A list is an ordinary
+            # expression and may unpack elements, as in a[[*x]]: T.
+            if kind == "List":
+                ctx.in_ann_assign_subscript_slice = False
             return
 
         # AnnAssign.value is generated first. Only the direct target's
