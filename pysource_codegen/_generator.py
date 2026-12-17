@@ -96,10 +96,8 @@ class Context:
     # True in positions where an Await expression can be used.
     can_await: bool = False
     in_loop: bool = False
-    # True inside FunctionDef/AsyncFunctionDef/Lambda body (reset at ClassDef body)
-    in_function: bool = False
-    # True inside any function/lambda/class body
-    in_function_or_class: bool = False
+    # Nearest enclosing definition body, including lambda bodies as functions.
+    scope_kind: Literal["module", "function", "class"] = "module"
     # True inside TryStar.handlers (reset at function boundary)
     in_trystar_handler: bool = False
     # True where a lazy import may be placed
@@ -123,8 +121,6 @@ class Context:
     # Walrus expressions are forbidden throughout a comprehension iterable,
     # including inside nested lambdas and comprehensions.
     in_comprehension_iter: bool = False
-    # True inside ClassDef.body but NOT inside a nested function/lambda
-    in_class_not_function: bool = False
     # True inside TypeAlias.value when also inside ClassDef.body
     in_type_alias_in_class: bool = False
     # Tuple and list elements inherit the context of their unpacking target.

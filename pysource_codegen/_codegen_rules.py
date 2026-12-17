@@ -656,7 +656,7 @@ class StdGenerator(AstGenerator):
             and (child_name in comprehensions or child_name == "Lambda")
             and (
                 context.in_typed_func_annotation_in_class
-                or (context.in_type_scope and context.in_class_not_function)
+                or (context.in_type_scope and context.scope_kind == "class")
                 or (child_name == "Lambda" and context.in_type_alias_in_class)
             )
         ):
@@ -761,7 +761,7 @@ class StdGenerator(AstGenerator):
     ) -> None:
         if context.in_comprehension_iter or context.in_comprehension_target:
             raise Invalid
-        if context.in_comprehension and context.in_class_not_function:
+        if context.in_comprehension and context.scope_kind == "class":
             # SyntaxError: assignment expression within a comprehension cannot be used in a class body
             raise Invalid
         if py312plus and (
@@ -780,13 +780,13 @@ class StdGenerator(AstGenerator):
     def _check_nonlocal(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
-        if not context.in_function_or_class or self.use(not context.scope.visible):
+        if context.scope_kind == "module" or self.use(not context.scope.visible):
             raise Invalid
 
     def _check_return(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
-        if not context.in_function:
+        if context.scope_kind != "function":
             raise Invalid
         if context.in_trystar_handler:
             # SyntaxError: 'break', 'continue' and 'return' cannot appear in an except* block
@@ -860,7 +860,7 @@ class StdGenerator(AstGenerator):
     def _check_yield(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
-        if not context.in_function:
+        if context.scope_kind != "function":
             raise Invalid
         if context.in_comprehension_scope:
             # SyntaxError: 'yield' inside list comprehension
@@ -966,9 +966,7 @@ class StdGenerator(AstGenerator):
         ctx.function = (
             ctx.body_function if kind in ("FunctionDef", "AsyncFunctionDef") else None
         )
-        ctx.in_function = kind != "ClassDef"
-        ctx.in_function_or_class = True
-        ctx.in_class_not_function = kind == "ClassDef"
+        ctx.scope_kind = "class" if kind == "ClassDef" else "function"
         ctx.can_await = kind == "AsyncFunctionDef" or ctx.in_unevaluated_annotation
         ctx.in_loop = False
         ctx.in_comprehension = False
@@ -978,7 +976,7 @@ class StdGenerator(AstGenerator):
         ctx.in_type_scope = False
         ctx.in_restricted_annotation = False
         ctx.in_typed_func_annotation_in_class = False
-        if ctx.in_function:
+        if ctx.scope_kind == "function":
             ctx.in_trystar_handler = False
         if kind != "Lambda":
             ctx.in_lazy_import = False
@@ -1036,11 +1034,14 @@ class StdGenerator(AstGenerator):
             elif ctx.future_annotations:
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = not py310plus
-            elif position == ("AnnAssign", "annotation") and ctx.in_function:
+            elif (
+                position == ("AnnAssign", "annotation")
+                and ctx.scope_kind == "function"
+            ):
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = True
 
-        if ctx.in_class_not_function:
+        if ctx.scope_kind == "class":
             if position == ("TypeAlias", "value"):
                 ctx.in_type_alias_in_class = True
             # A non-generic argument annotation resets the inherited restriction.
