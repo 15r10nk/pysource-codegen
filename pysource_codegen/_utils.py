@@ -53,16 +53,14 @@ def interpolation_text_matches(node: ast.AST) -> bool:
     )
 
 
-def ast_dump(node: ast.AST | list[ast.AST]) -> str:
+def ast_dump(node: object) -> str:
     if isinstance(node, list):
         return "[" + ",\n".join(f"{i}: {ast_dump(e)}" for i, e in enumerate(node)) + "]"
 
     if not isinstance(node, ast.AST):
         return repr(node)
 
-    if sys.version_info >= (3, 9):
-        return ast.dump(node, indent=2)
-    return ast.dump(node)
+    return ast.dump(node, indent=2)
 
 
 _MISSING = object()
@@ -137,31 +135,30 @@ def equal_ast(
     print: Callable[..., None] = lambda *args: None,
     t: str = "root",
 ) -> bool:
+    difference = _ast_difference(lhs, rhs)
+    if difference is None:
+        return True
+    print(t + difference)
+    return False
 
-    def dbg():
-        print(f"{t}: {ast_dump(lhs)} != {ast_dump(rhs)}")
 
-    if type(lhs) is not type(rhs):
-        dbg()
-        return False
-
-    elif isinstance(lhs, list):
-        assert isinstance(rhs, list)
-        if len(lhs) != len(rhs):
-            dbg()
-            return False
-
-        return all(
-            equal_ast(l_item, r_item, print, t + f"[{i}]")
-            for i, (l_item, r_item) in enumerate(zip(lhs, rhs))
-        )
-
-    elif isinstance(lhs, ast.AST):
-        return all(
-            equal_ast(getattr(lhs, field), getattr(rhs, field), print, t + f".{field}")
-            for field in lhs._fields
-        )
-    else:
-        if lhs != rhs:
-            dbg()
-        return lhs == rhs
+def _ast_difference(lhs: Value, rhs: Value) -> str | None:
+    """Build the path on the way back from the first mismatch."""
+    if type(lhs) is type(rhs):
+        if isinstance(lhs, ast.AST):
+            for field in lhs._fields:
+                diff = _ast_difference(getattr(lhs, field), getattr(rhs, field))
+                if diff is not None:
+                    return f".{field}{diff}"
+            return None
+        if isinstance(lhs, list):
+            assert isinstance(rhs, list)
+            if len(lhs) == len(rhs):
+                for i, (left, right) in enumerate(zip(lhs, rhs)):
+                    diff = _ast_difference(left, right)
+                    if diff is not None:
+                        return f"[{i}]{diff}"
+                return None
+        elif lhs == rhs:
+            return None
+    return f": {ast_dump(lhs)} != {ast_dump(rhs)}"
