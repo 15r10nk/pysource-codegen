@@ -340,11 +340,7 @@ def async_loop(context: Context) -> bool:
     ) and context.blocks.require(BlockCost(handlers=1))
 
 
-def async_choices(context: Context) -> tuple[int, ...]:
+def async_allowed(context: Context) -> bool:
     plan = context.block_comprehension
     cost = BlockCost(profile.async_comprehension.blocks, 1)
-    return (
-        (0, 1)
-        if plan is not None and plan.can_async and context.blocks.fits(cost)
-        else (0,)
-    )
+    return plan is not None and plan.can_async and context.blocks.fits(cost)

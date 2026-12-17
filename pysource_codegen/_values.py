@@ -39,9 +39,10 @@ class FiniteValues(Generic[T]):
         return rand.choice(self.choices)
 
     def accepts(self, value: object) -> bool:
-        return any(
-            type(value) is type(choice) and value == choice for choice in self.choices
-        )
+        for choice in self.choices:
+            if type(value) is type(choice) and value == choice:
+                return True
+        return False
 
 
 @dataclass(frozen=True)

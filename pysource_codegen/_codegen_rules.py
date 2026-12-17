@@ -228,6 +228,10 @@ _pattern_children = {
 }
 _no_child_types: frozenset[str] = frozenset()
 _pattern_singletons = FiniteValues((None, True, False))
+_string_kind = FiniteValues(("u",))
+_conversions = FiniteValues((-1, ord("s"), ord("r"), ord("a")))
+_flag = FiniteValues((0, 1))
+_zero = FiniteValues((0,))
 
 
 def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
@@ -641,34 +645,33 @@ class StdGenerator(AstGenerator):
     ) -> Values[GeneratedValue] | None:
         position = child.position
         if position == ("Constant", "kind"):
-            return FiniteValues(("u",))
+            return _string_kind
         if position in (
             ("FormattedValue", "conversion"),
             ("Interpolation", "conversion"),
         ):
-            return FiniteValues((-1, 115, 114, 97))
+            return _conversions
         if position == ("AnnAssign", "simple"):
             assert child.parent is not None
             assert isinstance(child.parent.node, ast.AnnAssign)
-            return FiniteValues(
-                (0, 1) if isinstance(child.parent.node.target, ast.Name) else (0,)
-            )
+            return _flag if isinstance(child.parent.node.target, ast.Name) else _zero
         if position == ("comprehension", "is_async"):
-            choices = _blocks.async_choices(context)
-            if len(choices) > 1 and not self._suspension_allowed("Await", context):
-                choices = (0,)
-            return FiniteValues(choices)
+            if _blocks.async_allowed(context) and self._suspension_allowed(
+                "Await", context
+            ):
+                return _flag
+            return _zero
         if py315plus and position in (("Import", "is_lazy"), ("ImportFrom", "is_lazy")):
             assert child.parent is not None
             node = child.parent.node
             if not context.in_lazy_import:
-                return FiniteValues((0,))
+                return _zero
             if isinstance(node, ast.ImportFrom) and (
                 _is_future_import(node)
                 or any(alias.name == "*" for alias in node.names)
             ):
-                return FiniteValues((0,))
-            return FiniteValues((0, 1))
+                return _zero
+            return _flag
 
         constant = child.parent
         if position == ("MatchSingleton", "value"):
