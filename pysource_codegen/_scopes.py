@@ -1,7 +1,7 @@
 """Ordered traversal of expression scopes for name resolution and validation.
 
 Lambda defaults and a comprehension's first iterable belong to the enclosing
-scope. Body hooks make that boundary explicit without duplicating traversal.
+scope. Visitors enter nested scopes only when their analysis needs them.
 """
 
 from __future__ import annotations
@@ -34,10 +34,7 @@ class CompilerOrderVisitor(ast.NodeVisitor):
     def visit_Lambda(self, node: ast.Lambda):
         for value in defaults(node.args):
             self.visit(value)
-        return self.visit_lambda_body(node)
-
-    def visit_lambda_body(self, node: ast.Lambda):
-        self.visit(node.body)
+        # The body belongs to a new scope. Only walrus resolution enters it.
         return node
 
     def visit_target(self, node: ast.expr):
@@ -78,9 +75,6 @@ class _TargetNames(CompilerOrderVisitor):
     def visit_Name(self, node: ast.Name) -> None:
         self.names[node.id] += 1
 
-    def visit_lambda_body(self, node: ast.Lambda) -> None:
-        pass
-
     def visit_comprehension_body(self, node) -> None:
         pass
 
@@ -88,9 +82,6 @@ class _TargetNames(CompilerOrderVisitor):
 class _WalrusBindings(CompilerOrderVisitor):
     def __init__(self, visit_binding: Callable[[ast.AST], object]):
         self.visit_binding = visit_binding
-
-    def visit_lambda_body(self, node: ast.Lambda):
-        return node
 
     def visit_NamedExpr(self, node: ast.NamedExpr):
         if node.target is not None:
@@ -126,11 +117,13 @@ class _WalrusTargets(CompilerOrderVisitor):
         self.allow_target_reads = allow_target_reads
         self.scopes: list[_ComprehensionState] = []
 
-    def visit_lambda_body(self, node: ast.Lambda):
+    def visit_Lambda(self, node: ast.Lambda):
+        super().visit_Lambda(node)
         enclosing = self.scopes
         self.scopes = []
         try:
-            return super().visit_lambda_body(node)
+            self.visit(node.body)
+            return node
         finally:
             self.scopes = enclosing
 

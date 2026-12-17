@@ -57,9 +57,6 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         self.search_walrus(node)
         return node
 
-    def visit_lambda_body(self, node: ast.Lambda):
-        return node
-
     def visit_Nonlocal(self, node: ast.Nonlocal) -> ast.stmt:
         forbidden = self.used_names, self.used_globals, self.type_parameters
         if not hasattr(node, "names"):
