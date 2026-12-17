@@ -400,14 +400,6 @@ class StdGenerator(AstGenerator):
             and self._annotation_suspends_function(context)
         )
 
-    def _record_suspension(self, node_type: str, context: Context) -> None:
-        state = context.function
-        if state is not None:
-            if node_type in ("Yield", "YieldFrom"):
-                state.has_yield = True
-            elif not state.is_async and self._annotation_suspends_function(context):
-                state.has_annotation_await = True
-
     def child_selected(self, child: NodeRef, context: Context) -> None:
         if child.parent_attr != "value" or context.function is None:
             return
@@ -422,31 +414,57 @@ class StdGenerator(AstGenerator):
         context: Context,
         attr_length: Callable[[str], int],
     ) -> None:
-        node_type = type(node.node).__name__
-        if node_type in ("FunctionDef", "AsyncFunctionDef"):
-            context.body_function = FunctionState(is_async=node_type == "AsyncFunctionDef")
-        if node_type in ("Yield", "YieldFrom", "Await"):
-            self._record_suspension(node_type, context)
+        kind = type(node.node).__name__
         if not _blocks.prepare(node, context, attr_length):
             raise Invalid("Compiler block limit exceeded")
-        if node_type in ("Call", "ClassDef", "MatchClass"):
+        context.match_capture_slots = ()
+        prepare = self._preparations.get(kind)
+        if prepare is not None:
+            prepare(self, node, context, attr_length)
+
+    def _prepare_definition(
+        self, node: NodeRef, context: Context, attr_length: Callable[[str], int]
+    ) -> None:
+        if isinstance(node.node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            context.body_function = FunctionState(
+                is_async=isinstance(node.node, ast.AsyncFunctionDef)
+            )
+        elif isinstance(node.node, ast.ClassDef):
             context.keyword_names = set()
-        elif isinstance(node.node, ast.arguments):
-            context.argument_names = set()
-        if py312plus and node_type in (
-            "FunctionDef",
-            "AsyncFunctionDef",
-            "ClassDef",
-            "TypeAlias",
-        ):
+        if py312plus:
             context.type_parameters = TypeParameterState()
+
+    def _prepare_suspension(
+        self, node: NodeRef, context: Context, attr_length: Callable[[str], int]
+    ) -> None:
+        if isinstance(node.node, ast.Await):
+            self._record_await(context)
+        elif context.function is not None:
+            context.function.has_yield = True
+
+    def _record_await(self, context: Context) -> None:
+        state = context.function
+        if state is not None and not state.is_async and self._annotation_suspends_function(context):
+            state.has_annotation_await = True
+
+    def _prepare_arguments(
+        self, node: NodeRef, context: Context, attr_length: Callable[[str], int]
+    ) -> None:
+        context.argument_names = set()
+
+    def _prepare_call(
+        self, node: NodeRef, context: Context, attr_length: Callable[[str], int]
+    ) -> None:
+        context.keyword_names = set()
+
+    def _prepare_pattern(
+        self, node: NodeRef, context: Context, attr_length: Callable[[str], int]
+    ) -> None:
         if sys.version_info < (3, 10):
             return
         value = node.node
-        if not isinstance(value, ast.pattern):
-            context.match_capture_slots = ()
-            return
-
+        if isinstance(value, ast.MatchClass):
+            context.keyword_names = set()
         slots: list[tuple[str, int | None]] = []
         if isinstance(value, ast.MatchOr):
             context.match_or_pattern_count = attr_length("patterns")
@@ -468,6 +486,26 @@ class StdGenerator(AstGenerator):
             if isinstance(value, ast.MatchMapping):
                 slots.append(("rest", None))
         context.match_capture_slots = tuple(slots)
+
+    _preparations: ClassVar[dict[
+        str, Callable[[StdGenerator, NodeRef, Context, Callable[[str], int]], None]
+    ]] = {
+        "FunctionDef": _prepare_definition,
+        "AsyncFunctionDef": _prepare_definition,
+        "ClassDef": _prepare_definition,
+        "TypeAlias": _prepare_definition,
+        "Yield": _prepare_suspension,
+        "YieldFrom": _prepare_suspension,
+        "Await": _prepare_suspension,
+        "arguments": _prepare_arguments,
+        "Call": _prepare_call,
+        "MatchAs": _prepare_pattern,
+        "MatchStar": _prepare_pattern,
+        "MatchMapping": _prepare_pattern,
+        "MatchSequence": _prepare_pattern,
+        "MatchClass": _prepare_pattern,
+        "MatchOr": _prepare_pattern,
+    }
 
     def _choose_match_names(
         self,
@@ -1438,7 +1476,7 @@ class StdGenerator(AstGenerator):
         ):
             context.future_annotations = True
         if attr == "is_async" and value and isinstance(parent, ast.comprehension):
-            self._record_suspension("Await", child_context)
+            self._record_await(child_context)
             if not _blocks.async_loop(context):
                 raise Invalid("Compiler block limit exceeded")
         if attr == "keys" and type(parent).__name__ == "MatchMapping":
