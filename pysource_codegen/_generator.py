@@ -272,15 +272,10 @@ class AstGenerator:
         """Raise Invalid if this alternative violates a contextual rule."""
         raise NotImplementedError
 
-    def min_attr_length(self, type_name: str, attr_name: str) -> int:
-        return 0
-
     def attr_length_bounds(
-        self, node: NodeRef, attr_name: str, context: Context | None
+        self, node: NodeRef, attr_name: str, context: Context
     ) -> tuple[int, int | None]:
-        if isinstance(node.node, ast.arguments) and attr_name == "defaults":
-            return 0, len(node.node.posonlyargs) + len(node.node.args)
-        return self.min_attr_length(type(node.node).__name__, attr_name), None
+        return 0, None
 
     def use(self, condition: bool = True) -> bool:
         """Apply a restriction unless the valid-source search disables it.
@@ -335,10 +330,6 @@ class AstGenerator:
         maximum: int | None,
     ) -> int:
         attr = attrs[0]
-        if isinstance(node.node, ast.arguments) and attr == "defaults":
-            # Keep every number of trailing positional defaults equally likely.
-            assert maximum is not None
-            return self.rand.randint(minimum, maximum)
         if node.stop or maximum == minimum:
             return minimum
 

@@ -205,7 +205,6 @@ _minimum_list_lengths = {
     ("Module", "body"): 0,
     ("MatchOr", "patterns"): 2,
     ("BoolOp", "values"): 2,
-    ("BinOp", "values"): 1,
     ("Import", "names"): 1,
     ("ImportFrom", "names"): 1,
     ("With", "items"): 1,
@@ -215,7 +214,6 @@ _minimum_list_lengths = {
     ("Match", "cases"): 1,
     ("Set", "elts"): 1,  # An empty set has no set literal syntax.
     ("Compare", "ops"): 1,
-    ("Compare", "comparators"): 1,
     ("Assign", "targets"): 1,
 }
 
@@ -1555,6 +1553,10 @@ class StdGenerator(AstGenerator):
         minimum: int,
         maximum: int | None,
     ) -> int:
+        if isinstance(node.node, ast.arguments) and attrs[0] == "defaults":
+            # Keep every number of trailing positional defaults equally likely.
+            assert maximum is not None
+            return self.rand.randint(minimum, maximum)
         length = super().choose_list_length(node, attrs, context, minimum, maximum)
         # Reserve a slot for captures when sampling. Replay uses the input
         # shape because other pattern fields can provide those captures.
@@ -1565,42 +1567,35 @@ class StdGenerator(AstGenerator):
             return 1
         return length
 
-    def min_attr_length(self, node_type: str, attr_name: str) -> int:
-        default = 1 if attr_name in ("body", "generators") else 0
-        return _minimum_list_lengths.get((node_type, attr_name), default)
-
     def attr_length_bounds(
-        self, node: NodeRef, attr_name: str, context: Context | None
+        self, node: NodeRef, attr_name: str, context: Context
     ) -> tuple[int, int | None]:
-        minimum, maximum = super().attr_length_bounds(node, attr_name, context)
+        owner = node.node
+        kind = type(owner).__name__
+        default = 1 if attr_name in ("body", "generators") else 0
+        minimum = _minimum_list_lengths.get((kind, attr_name), default)
+        if isinstance(owner, ast.arguments) and attr_name == "defaults":
+            return minimum, len(owner.posonlyargs) + len(owner.args)
         if (
-            isinstance(node.node, ast.JoinedStr)
+            isinstance(owner, ast.JoinedStr)
             and attr_name == "values"
             and _is_format_spec(node)
-            and context is not None
             and context.fstring_format_depth > f_string_format_limit
         ):
-            maximum = 1
-        if type(node.node).__name__ in ("Try", "TryStar"):
-            if attr_name == "handlers" and not getattr(node.node, "finalbody", ()):
-                minimum = max(minimum, 1)
-            elif attr_name == "orelse" and not getattr(node.node, "handlers", ()):
-                maximum = 0
+            return minimum, 1
+        if kind in ("Try", "TryStar"):
+            if attr_name == "handlers" and not getattr(owner, "finalbody", ()):
+                minimum = 1
+            elif attr_name == "orelse" and not getattr(owner, "handlers", ()):
+                return minimum, 0
             elif (
                 attr_name == "finalbody"
-                and isinstance(node.node, ast.Try)
-                and context is not None
+                and kind == "Try"
                 and _blocks.length_max(node, "handlers", context) == 0
             ):
                 # With no room for an except handler, finally is mandatory.
                 minimum = 1
-        if context is not None:
-            block_maximum = _blocks.length_max(node, attr_name, context)
-            if block_maximum is not None:
-                maximum = (
-                    block_maximum if maximum is None else min(maximum, block_maximum)
-                )
-        return minimum, maximum
+        return minimum, _blocks.length_max(node, attr_name, context)
 
 
 StdGenerator._child_dispatch = {
