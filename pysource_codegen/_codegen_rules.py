@@ -192,6 +192,13 @@ def _binds_debug(child: NodeRef, context: Context) -> bool:
             py314plus and context.expr_context is ast.Del
         )
     if child.position == ("Name", "id"):
+        if py314plus and target.position == ("AnnAssign", "target"):
+            # A parenthesized annotation without a value no longer binds
+            # its name. Check simple annotations once the flag is known.
+            assert target.parent is not None
+            assignment = target.parent.node
+            assert isinstance(assignment, ast.AnnAssign)
+            return assignment.value is not None
         return context.expr_context is ast.Store or (
             py310plus and context.expr_context is ast.Del
         )
@@ -1228,6 +1235,8 @@ class StdGenerator(AstGenerator):
         # A declaration may precede an annotation of the same name.
         if attr == "simple" and value and isinstance(parent, ast.AnnAssign):
             if isinstance(parent.target, ast.Name):
+                if parent.target.id == "__debug__":
+                    raise Invalid("Cannot annotate __debug__")
                 context.scope.annotated_names.add(parent.target.id)
             if py314plus and context.scope_kind != "function":
                 self._defer_annotation_text(context, parent.annotation)
