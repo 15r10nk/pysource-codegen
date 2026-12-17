@@ -293,16 +293,6 @@ class StdGenerator(AstGenerator):
         ]
     ]
 
-    def use(self, condition: bool = True) -> bool:
-        """Apply a restriction unless the valid-source search disables it.
-
-        Restrictions include field choices, placements and remaining repairs.
-        The probe generator returns False for exactly one reachable decision
-        per run, then tests whether the resulting source is valid Python but
-        rejected by the checker. False conditions consume no probe slot.
-        """
-        return condition
-
     def _planned_match_case_names(self, node: NodeRef) -> frozenset[str]:
         names = list(identifier_pool())
         self.rand.shuffle(names)

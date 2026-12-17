@@ -283,7 +283,14 @@ class AstGenerator:
         return self.min_attr_length(type(node.node).__name__, attr_name), None
 
     def use(self, condition: bool = True) -> bool:
-        return True
+        """Apply a restriction unless the valid-source search disables it.
+
+        Restrictions include child types, placements and builtin values.
+        The probe generator returns False for exactly one reachable decision
+        per run, then tests whether the resulting source is valid Python but
+        rejected by the checker. False conditions consume no probe slot.
+        """
+        return condition
 
     def context_before(self, context: Context, child: NodeRef) -> Context:
         return context
