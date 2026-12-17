@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
-from functools import cached_property
+from functools import lru_cache
 from typing import List
 from typing import Literal
 from typing import Tuple
@@ -37,7 +37,9 @@ class UnionNodeType:
     name: str
     options: dict[str, NodeType]
 
-    @cached_property
-    def names(self) -> list[str]:
-        """Keep schema order for random selection without copying on each draw."""
-        return list(self.options)
+    @lru_cache
+    def candidates(self, allowed: frozenset[str] | None) -> tuple[str, ...]:
+        """Keep schema order when restricting a union to its allowed members."""
+        if allowed is None:
+            return tuple(self.options)
+        return tuple(name for name in self.options if name in allowed)

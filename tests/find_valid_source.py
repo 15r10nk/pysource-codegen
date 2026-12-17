@@ -66,7 +66,7 @@ def probe_valid_source(seed: int) -> str | None:
                     return name
             if not valid:
                 raise Invalid(f"No allowed alternatives for {info.name}")
-            return self._draw_child_type(valid, stop)
+            return self._draw_child_type(tuple(valid), stop)
 
     while ignored_something:
         ignored_something = False

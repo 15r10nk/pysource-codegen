@@ -458,14 +458,14 @@ class AstGenerator:
             return False
         return True
 
-    def _draw_child_type(self, options: list[str], stop: bool) -> str:
+    def _draw_child_type(self, options: tuple[str, ...], stop: bool) -> str:
         if len(options) == 1:
             return options[0]
         if stop:
             for name in self.terminal_preferences:
                 if name in options:
                     return name
-        return self.rand.choice(_weighted_options(tuple(options)))
+        return self.rand.choice(_weighted_options(options))
 
     def choose_child_type(
         self,
@@ -475,17 +475,15 @@ class AstGenerator:
         context: Context,
     ) -> str:
         """Draw without replacement until a candidate passes the rules."""
-        options = info.names
         allowed = self.allowed_child_types(child, info.name, context)
-        if allowed is not None:
-            options = [name for name in options if name in allowed]
+        options = info.candidates(allowed)
         while options:
             name = self._draw_child_type(options, stop)
             try:
                 self.check_child(child, name, context)
                 return name
             except Invalid:
-                options = [other for other in options if other != name]
+                options = tuple(other for other in options if other != name)
 
         raise Invalid(f"No allowed alternatives for {info.name}")
 
