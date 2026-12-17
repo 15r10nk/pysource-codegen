@@ -1557,12 +1557,35 @@ class StdGenerator(AstGenerator):
                 self._reject_walrus_name,
                 allow_target_reads=py312plus,
             )
-        # Only declarations and nested bodies need the scope's bindings.
         if not inherited.has_declarations and not inherited.bodies:
             return tree
 
-        is_module_scope = owner is None
-        future_annotations = context.future_annotations
+        # Only functions contribute local names to their nested bodies.
+        if inherited.has_declarations or isinstance(
+            owner, (ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            tree = self._resolve_declarations(tree, context, owner)
+        if isinstance(owner, ast.ClassDef) and inherited.bodies:
+            type_params = {param.name for param in getattr(owner, "type_params", ())}
+            inherited.visible = (inherited.visible - type_params) | {"__class__"}
+
+        # Each callback owns a new scope. Deeper bodies only start after the
+        # callback has finished its own statements and resolved declarations.
+        if owner is not None:
+            assert isinstance(tree, ast.Module)
+            owner.body = tree.body
+        for generate_body in inherited.bodies:
+            generate_body()
+        inherited.bodies.clear()
+        return tree
+
+    def _resolve_declarations(
+        self,
+        tree: ast.AST,
+        context: Context,
+        owner: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | None,
+    ) -> ast.AST:
+        inherited = context.scope
         parameters = (
             {arg.arg for arg in arguments(owner)}
             if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -1591,8 +1614,8 @@ class StdGenerator(AstGenerator):
             visible=inherited.visible,
             type_parameters=type_params,
             annotated_names=annotated_names,
-            is_module_scope=is_module_scope,
-            future_annotations=future_annotations,
+            is_module_scope=owner is None,
+            future_annotations=context.future_annotations,
             choose_names=self._choose_declaration_names,
         )
         tree = declarations.visit(tree)
@@ -1600,17 +1623,6 @@ class StdGenerator(AstGenerator):
             inherited.visible = (
                 (inherited.visible - type_params) | declarations.locals
             ) - declarations.used_globals
-        elif isinstance(owner, ast.ClassDef):
-            inherited.visible = (inherited.visible - type_params) | {"__class__"}
-
-        # Each callback owns a new scope. Deeper bodies only start after the
-        # callback has finished its own statements and resolved declarations.
-        if owner is not None:
-            assert isinstance(tree, ast.Module)
-            owner.body = tree.body
-        for generate_body in inherited.bodies:
-            generate_body()
-        inherited.bodies.clear()
         return tree
 
     def choose_list_length(
