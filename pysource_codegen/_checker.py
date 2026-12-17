@@ -42,13 +42,13 @@ class AstChecker(StdGenerator):
             return frozenset() if value is None else frozenset({value})
         return self._pattern_bound_names(value)
 
-    def choose_child_type(self, child, info, ast_type_name, stop, context):
+    def choose_child_type(self, child, info, stop, context):
         target = child.value_in(self.target)
         chosen = type(target).__name__
         # Validate the known choice using the same grammar and rules as generation.
         if (
             chosen not in info.options
-            or not self.child_allowed(child, ast_type_name, chosen, context)
+            or not self.child_allowed(child, info.name, chosen, context)
         ):
             raise _InvalidTree()
 

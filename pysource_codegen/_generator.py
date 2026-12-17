@@ -341,7 +341,7 @@ class AstGenerator:
     def generate(self, ast_type_name: str, depth: int = 0) -> ast.AST:
         root = NodeRef()
         context = Context()
-        self.generate_impl(root, ast_type_name, depth, context)
+        self.generate_impl(root, get_info(ast_type_name), depth, context)
         result = root.node
         assert isinstance(result, ast.AST)
         return self.finish_generation(result, context)
@@ -411,7 +411,6 @@ class AstGenerator:
         self,
         node: NodeRef,
         info: NodeType,
-        ast_type_name: str,
         depth: int,
         stop: bool,
         context: Context,
@@ -440,7 +439,7 @@ class AstGenerator:
                     node, attr, context, stop, minimum, maximum
                 )
                 if length < minimum or (maximum is not None and length > maximum):
-                    raise Invalid(f"Invalid list length for {ast_type_name}.{attr}")
+                    raise Invalid(f"Invalid list length for {info.ast_type.__name__}.{attr}")
                 lengths[attr] = length
             return lengths[attr]
 
@@ -465,7 +464,7 @@ class AstGenerator:
                     child.place(None)
                 else:
                     self.child_selected(child, child_context)
-                    self.generate_impl(child, field.type_name, depth, child_context)
+                    self.generate_impl(child, field.info, depth, child_context)
                 self.context_after(context, child_context, child)
 
         for field in info.fields:
@@ -503,13 +502,12 @@ class AstGenerator:
         self,
         child: NodeRef,
         info: UnionNodeType,
-        ast_type_name: str,
         stop: bool,
         context: Context,
     ) -> str:
         """Draw without replacement until a candidate passes the rules."""
-        options = info.options
-        allowed = self.allowed_child_types(child, ast_type_name, context)
+        options = info.names
+        allowed = self.allowed_child_types(child, info.name, context)
         if allowed is not None:
             options = [name for name in options if name in allowed]
         while options:
@@ -520,7 +518,7 @@ class AstGenerator:
             except Invalid:
                 options = [other for other in options if other != name]
 
-        raise Invalid(f"No allowed alternatives for {ast_type_name}")
+        raise Invalid(f"No allowed alternatives for {info.name}")
 
     def builtin_values(
         self, child: NodeRef, context: Context
@@ -559,24 +557,23 @@ class AstGenerator:
     def generate_impl(
         self,
         child: NodeRef,
-        ast_type_name: str,
+        info: NodeType | UnionNodeType | BuiltinNodeType,
         depth: int,
         context: Context,
     ) -> None:
-        while True:
-            self.nodes += 1
-            info = get_info(ast_type_name)
-            if isinstance(info, BuiltinNodeType):
-                self.generate_BuiltinNodeType(child, info, context)
-                return
+        self.nodes += 1
+        if isinstance(info, BuiltinNodeType):
+            self.generate_BuiltinNodeType(child, info, context)
+            return
 
+        depth += 1
+        stop = depth > self.depth_limit or self.nodes > self.node_limit
+        if isinstance(info, UnionNodeType):
+            name = self.choose_child_type(child, info, stop, context)
+            info = info.options[name]
+            # Both the union and its concrete member consume a growth step.
+            self.nodes += 1
             depth += 1
             stop = depth > self.depth_limit or self.nodes > self.node_limit
-            if isinstance(info, NodeType):
-                self.generate_NodeType(child, info, ast_type_name, depth, stop, context)
-                return
 
-            # A union and its selected type each count toward the growth limits.
-            ast_type_name = self.choose_child_type(
-                child, info, ast_type_name, stop, context
-            )
+        self.generate_NodeType(child, info, depth, stop, context)

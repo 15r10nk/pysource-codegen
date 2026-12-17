@@ -58,7 +58,6 @@ def probe_valid_source(seed: int) -> str | None:
             self,
             child: NodeRef,
             info: UnionNodeType,
-            ast_type_name: str,
             stop: bool,
             context: Context,
         ) -> str:
@@ -66,7 +65,7 @@ def probe_valid_source(seed: int) -> str | None:
             valid = []
             rejected = []
             for name in info.options:
-                if self.child_allowed(child, ast_type_name, name, context):
+                if self.child_allowed(child, info.name, name, context):
                     valid.append(name)
                 else:
                     rejected.append(name)
@@ -74,7 +73,7 @@ def probe_valid_source(seed: int) -> str | None:
                 if not self.use():
                     return name
             if not valid:
-                raise Invalid(f"No allowed alternatives for {ast_type_name}")
+                raise Invalid(f"No allowed alternatives for {info.name}")
             return self._draw_child_type(valid, stop)
 
     while ignored_something:

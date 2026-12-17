@@ -54,10 +54,10 @@ run_all.py                # Run tests across multiple Python versions
 `get_info()` builds and caches the schema from the running Python's `ast` class docstrings.
 
 - **`NodeType`** — a concrete AST node.
-  `fields` holds ordered `Field` objects with a name, type name, optionality and
+  `fields` holds ordered `Field` objects with a name, child schema reference, optionality and
   repetition flag. `linked_fields` share a single length during traversal.
 
-- **`UnionNodeType`** — a named choice between several node type names (e.g. `"stmt"` or `"expr"`).
+- **`UnionNodeType`** — a named choice such as `stmt` or `expr` mapping each alternative to its concrete schema.
 
 - **`BuiltinNodeType`** — a leaf value of kind `"identifier"`, `"int"`, `"string"`, or `"constant"`.
 
@@ -89,7 +89,7 @@ Abstract base class for generation.  Subclasses override hooks:
 |--------|---------|
 | `check_child(node, child_name, context)` | Raise `Invalid` if a contextual rule forbids this child |
 | `child_allowed(node, ast_type_name, child_name, context)` | Check static and contextual restrictions for a known candidate |
-| `choose_child_type(child, info, ast_type_name, stop, context)` | Select a concrete union member before the shared generation step |
+| `choose_child_type(child, info, stop, context)` | Select a concrete union member before the shared generation step |
 | `defer_field(node, field, context, generate)` | Return true for fields completed later |
 | `finish_generation(tree, context)` | Complete the outer scope and drain deferred bodies |
 | `min_attr_length(type_name, attr_name)` | Minimum list length for an attribute |

@@ -68,6 +68,7 @@ def get_info(name: str) -> NodeType | BuiltinNodeType | UnionNodeType:
                         [], _linked_list_fields.get(name, ()), getattr(ast, name)
                     )
                     type_name = m.group(1)
+                    # Register before descending so recursive fields point back here.
                     type_infos[type_name] = nt_node
                     fields = {}
                     for string_field in m.group(2).split(","):
@@ -88,22 +89,23 @@ def get_info(name: str) -> NodeType | BuiltinNodeType | UnionNodeType:
 
                         fields[field_name] = Field(
                             field_name,
-                            field_type,
+                            get_info(field_type),
                             optional="?" in quantity,
                             repeated="*" in quantity,
                         )
-                        get_info(field_type)
                     for attr in _fields_first.get(name, ()):
                         if attr in fields:
                             nt_node.fields.append(fields.pop(attr))
                     nt_node.fields.extend(fields.values())
                 elif doc.startswith(f"{name} = "):
                     doc = doc.split(" = ", 1)[1]
-                    nt_union = UnionNodeType(options=[])
+                    nt_union = UnionNodeType(name, {})
                     type_infos[name] = nt_union
-                    nt_union.options = [d.split("(")[0] for d in doc.split(" | ")]
-                    for o in nt_union.options:
-                        get_info(o)
+                    for alternative in doc.split(" | "):
+                        option = alternative.split("(")[0]
+                        member = get_info(option)
+                        assert isinstance(member, NodeType), option
+                        nt_union.options[option] = member
 
                 else:
                     assert False, "can not parse:" + doc

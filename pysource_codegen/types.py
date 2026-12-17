@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import ast
 from dataclasses import dataclass
+from functools import cached_property
 from typing import List
 from typing import Literal
 from typing import Tuple
@@ -10,12 +13,12 @@ from typing import Union
 @dataclass(frozen=True)
 class Field:
     name: str
-    type_name: str
+    info: NodeType | UnionNodeType | BuiltinNodeType
     optional: bool
     repeated: bool
 
 
-@dataclass
+@dataclass(eq=False)
 class NodeType:
     fields: List[Field]
     linked_fields: Tuple[str, ...]
@@ -29,6 +32,12 @@ class BuiltinNodeType:
     ]
 
 
-@dataclass
+@dataclass(eq=False)
 class UnionNodeType:
-    options: List[str]
+    name: str
+    options: dict[str, NodeType]
+
+    @cached_property
+    def names(self) -> list[str]:
+        """Keep schema order for random selection without copying on each draw."""
+        return list(self.options)
