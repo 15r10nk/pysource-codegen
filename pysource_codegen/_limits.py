@@ -2,6 +2,7 @@ import ast
 import subprocess
 import sys
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -61,14 +62,17 @@ class BlockCost(NamedTuple):
     blocks: int = 0
     handlers: int = 0
 
+    @lru_cache
     def plus(self, other: "BlockCost") -> "BlockCost":
         return BlockCost(self.blocks + other.blocks, self.handlers + other.handlers)
 
+    @lru_cache
     def maximum(self, other: "BlockCost") -> "BlockCost":
         return BlockCost(
             max(self.blocks, other.blocks), max(self.handlers, other.handlers)
         )
 
+    @lru_cache
     def increase_to(self, other: "BlockCost") -> "BlockCost":
         return BlockCost(
             max(0, other.blocks - self.blocks), max(0, other.handlers - self.handlers)
