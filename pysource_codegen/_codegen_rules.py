@@ -198,7 +198,6 @@ if py314plus:
 
 _delete_target_types = frozenset({"Name", "Attribute", "Subscript", "List", "Tuple"})
 _target_types = {"Del": _delete_target_types, "Store": _delete_target_types | {"Starred"}}
-_match_class_types = frozenset({"Name", "Attribute"})
 _expr_context_types = {name: frozenset({name}) for name in ("Load", "Store", "Del")}
 
 _minimum_list_lengths = {
@@ -217,13 +216,14 @@ _minimum_list_lengths = {
     ("Assign", "targets"): 1,
 }
 
-# Earlier fields supply information used to constrain later ones.
-# The expression grammar inside value patterns and mapping keys is deliberately
-# small. Constant values are checked separately by the shared predicate below.
+# Expressions inside patterns are literals or dotted names.
+_pattern_literals = frozenset({"Attribute", "Constant", "UnaryOp", "BinOp"})
+_dotted_names = frozenset({"Attribute", "Name"})
 _pattern_children = {
-    ("MatchValue", "value"): frozenset({"Attribute", "Constant", "UnaryOp", "BinOp"}),
-    ("MatchMapping", "keys"): frozenset({"Attribute", "Constant", "UnaryOp", "BinOp"}),
-    ("Attribute", "value"): frozenset({"Attribute", "Name"}),
+    ("MatchValue", "value"): _pattern_literals,
+    ("MatchMapping", "keys"): _pattern_literals,
+    ("MatchClass", "cls"): _dotted_names,
+    ("Attribute", "value"): _dotted_names,
     ("UnaryOp", "op"): frozenset({"USub", "UAdd"} if py315plus else {"USub"}),
     ("UnaryOp", "operand"): frozenset({"Constant"}),
     ("BinOp", "left"): frozenset({"Constant", "UnaryOp"}),
@@ -565,7 +565,7 @@ class StdGenerator(AstGenerator):
 
         constant = child.parent
         assert constant is not None
-        if context.in_pattern_value:
+        if context.in_pattern_expression:
             return _pattern_values(constant, context)
         if constant.position in (("JoinedStr", "values"), ("TemplateStr", "values")):
             assert constant.parent is not None
@@ -632,30 +632,18 @@ class StdGenerator(AstGenerator):
         if ast_type_name == "expr_context":
             return _expr_context_types[context.expr_context]
 
+        if context.in_pattern_expression and ast_type_name in (
+            "expr", "unaryop", "operator"
+        ):
+            return _pattern_children.get(node.position, _no_child_types)
         if ast_type_name != "expr":
-            if context.in_pattern_value and ast_type_name in ("unaryop", "operator"):
-                return _pattern_children.get(node.position, _no_child_types)
             return None
 
-        position = node.position
-        allowed_types = _field_child_types.get(position)
-        if context.expr_context != "Load":
-            targets = _target_types[context.expr_context]
-            allowed_types = targets if allowed_types is None else allowed_types & targets
-        if context.in_pattern_value:
-            pattern_types = _pattern_children.get(position, _no_child_types)
-            allowed_types = (
-                pattern_types
-                if allowed_types is None
-                else allowed_types & pattern_types
-            )
-        if context.in_match_class_cls:
-            allowed_types = (
-                _match_class_types
-                if allowed_types is None
-                else allowed_types & _match_class_types
-            )
-        return allowed_types
+        allowed = _field_child_types.get(node.position)
+        if context.expr_context == "Load":
+            return allowed
+        targets = _target_types[context.expr_context]
+        return targets if allowed is None else allowed & targets
 
     def check_child(
         self, node: NodeRef, child_name: str, context: Context
@@ -1128,10 +1116,10 @@ class StdGenerator(AstGenerator):
             or context.in_match_case_pattern
         ):
             self._prepare_pattern_child(context, ctx, child)
-        if position in (("MatchValue", "value"), ("MatchMapping", "keys")):
-            ctx.in_pattern_value = True
-        if position != ("Attribute", "value"):
-            ctx.in_match_class_cls = position == ("MatchClass", "cls")
+        if position in (
+            ("MatchValue", "value"), ("MatchMapping", "keys"), ("MatchClass", "cls")
+        ):
+            ctx.in_pattern_expression = True
 
         # A new literal starts its own format-spec nesting count.
         if kind in ("JoinedStr", "TemplateStr") and not _is_format_spec(node):

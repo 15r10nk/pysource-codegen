@@ -105,10 +105,8 @@ class Context:
     in_trystar_handler: bool = False
     # True where a lazy import may be placed
     in_lazy_import: bool = True
-    # True inside MatchValue.value or MatchMapping.keys
-    in_pattern_value: bool = False
-    # True inside MatchClass.cls
-    in_match_class_cls: bool = False
+    # Expressions in a pattern use a smaller grammar than normal expressions.
+    in_pattern_expression: bool = False
     # Names this pattern still needs to assign to its children.
     pending_captures: set[str] = field(default_factory=set)
     # True while generating a match_case pattern, even when no names are planned
