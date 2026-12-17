@@ -36,48 +36,33 @@ class AstChecker(StdGenerator):
         child.target = value if index is None else value[index]
         return super().context_before(context, child, field)
 
-    def _pattern_bound_names(self, node: ast.AST | None) -> frozenset[str]:
-        """Return captures, rejecting duplicate bindings and inconsistent ORs."""
-        if sys.version_info < (3, 10) or node is None:
-            return frozenset()
+    def _planned_match_case_names(self, node: NodeRef) -> frozenset[str]:
+        if sys.version_info < (3, 10) or not isinstance(node.target, ast.match_case):
+            raise Invalid
+        # Record the requested names once per case. The shared allocation
+        # rules reject duplicates and require every OR arm to bind all names.
+        self._captures: dict[ast.AST, frozenset[str]] = {}
+        return self._collect_captures(node.target.pattern)
 
-        if isinstance(node, ast.MatchOr):
-            if len(node.patterns) < 2:
-                raise Invalid("OR patterns require at least two alternatives")
-            names = self._pattern_bound_names(node.patterns[0])
-            if any(self._pattern_bound_names(p) != names for p in node.patterns[1:]):
-                raise Invalid("OR alternatives bind different names")
-            return names
-
-        patterns: list[ast.AST] = []
-        binding = None
-        if isinstance(node, ast.MatchAs):
-            patterns = [] if node.pattern is None else [node.pattern]
-            binding = node.name
-        elif isinstance(node, ast.MatchStar):
-            binding = node.name
-        elif isinstance(node, ast.MatchMapping):
-            patterns = list(node.patterns)
-            binding = node.rest
-        elif isinstance(node, ast.MatchClass):
-            patterns = [*node.patterns, *node.kwd_patterns]
-        elif isinstance(node, ast.MatchSequence):
-            patterns = list(node.patterns)
-
-        used: set[str] = set()
-        for pattern in patterns:
-            captures = self._pattern_bound_names(pattern)
-            if used & captures:
-                raise Invalid("A pattern binds the same name more than once")
-            used.update(captures)
-        if binding is not None:
-            if binding in used:
-                raise Invalid("A pattern binds the same name more than once")
-            used.add(binding)
-        return frozenset(used)
-
-    def _planned_match_case_names(self, node):
-        return self._pattern_bound_names(node.target.pattern)
+    def _collect_captures(self, pattern: ast.AST) -> frozenset[str]:
+        if sys.version_info < (3, 10):
+            raise Invalid
+        names: set[str] = set()
+        name = None
+        if isinstance(pattern, (ast.MatchAs, ast.MatchStar)):
+            name = pattern.name
+        elif isinstance(pattern, ast.MatchMapping):
+            name = pattern.rest
+        if name is not None:
+            if not isinstance(name, str):
+                raise Invalid
+            names.add(name)
+        for child in ast.iter_child_nodes(pattern):
+            if isinstance(child, ast.pattern):
+                names.update(self._collect_captures(child))
+        captures = frozenset(names)
+        self._captures[pattern] = captures
+        return captures
 
     def _choose_match_names(self, node, attr, index, remaining, minimum, maximum):
         value = getattr(node.target, attr)
@@ -85,7 +70,11 @@ class AstChecker(StdGenerator):
             value = value[index]
         if attr in ("name", "rest"):
             return frozenset() if value is None else frozenset({value})
-        return self._pattern_bound_names(value)
+        if value is None:
+            return frozenset()
+        if not isinstance(value, ast.AST) or value not in self._captures:
+            raise Invalid
+        return self._captures[value]
 
     def choose_child_type(self, child, info, stop, context):
         chosen = type(child.target).__name__
