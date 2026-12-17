@@ -104,6 +104,15 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
 
     visit_ImportFrom = visit_Import
 
+    def visit_annotation(self, annotation: ast.expr | None) -> None:
+        if annotation is None:
+            return
+        if self.separate_annotations:
+            # Lazy annotations can still contribute escaping walrus bindings.
+            self.search_walrus(annotation)
+        else:
+            self.visit(annotation)
+
     def visit_AnnAssign(
         self, node: ast.AnnAssign
     ) -> ast.AST | list[ast.AST] | None:
@@ -120,11 +129,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         # A parenthesized name with no value is not a binding.
         if node.simple or node.value is not None or not isinstance(node.target, ast.Name):
             self.visit(node.target)
-        if self.separate_annotations:
-            # Lazy annotations can still contribute escaping walrus bindings.
-            self.search_walrus(node.annotation)
-        else:
-            self.visit(node.annotation)
+        self.visit_annotation(node.annotation)
         if node.value is not None:
             self.visit(node.value)
         return node
@@ -132,30 +137,14 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
     def visit_FunctionDef(
         self, node: ast.FunctionDef | ast.AsyncFunctionDef
     ) -> ast.AST | list[ast.AST] | None:
-        if node.name is not None:
-            self.name_assigned(node.name)
-
-        all_nodes: list[ast.expr | None] = [
-            *defaults(node.args),
-            *node.decorator_list,
-        ]
-        annotations = [
-            node.returns,
-            *[arg.annotation for arg in arguments(node)],
-        ]
-        if self.separate_annotations:
-            # Ignore lazy annotation reads, but mirror CPython's
-            # escaping comprehension-walrus bindings.
-            for annotation in annotations:
-                if annotation is not None:
-                    self.search_walrus(annotation)
-        else:
-            all_nodes.extend(annotations)
-
-        for default in all_nodes:
-            if default is not None:
-                self.visit(default)
-
+        self.name_assigned(node.name)
+        for value in defaults(node.args):
+            self.visit(value)
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        self.visit_annotation(node.returns)
+        for arg in arguments(node):
+            self.visit_annotation(arg.annotation)
         return node
 
     visit_AsyncFunctionDef = visit_FunctionDef
@@ -163,16 +152,13 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
     def visit_ClassDef(
         self, node: ast.ClassDef
     ) -> ast.AST | list[ast.AST] | None:
-        for expr in [
-            *[k.value for k in node.keywords],
-            *node.bases,
-            *node.decorator_list,
-        ]:
-            if expr is not None:
-                self.visit(expr)
-
+        for keyword in node.keywords:
+            self.visit(keyword.value)
+        for base in node.bases:
+            self.visit(base)
+        for decorator in node.decorator_list:
+            self.visit(decorator)
         self.name_assigned(node.name)
-
         return node
 
     if sys.version_info >= (3, 12):
