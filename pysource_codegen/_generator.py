@@ -18,9 +18,6 @@ from .types import Field
 from .types import NodeType
 from .types import TypeInfo
 from .types import UnionNodeType
-from ._values import identifier_pool
-from ._values import sample_constant
-from ._values import Values
 
 # A generated value can be either an AST node or one of the builtin leaf values
 GeneratedValue = Union[ast.AST, str, int, float, complex, bytes, bool, None]
@@ -437,39 +434,11 @@ class AstGenerator:
                     allowed = frozenset(info.options)
                 allowed = allowed - {name}
 
-    def builtin_values(
-        self, child: NodeRef, context: Context
-    ) -> Values[GeneratedValue] | None:
-        """Value generation and validation for a constrained leaf field."""
-        return None
-
-    def generate_BuiltinNodeType(
-        self,
-        child: NodeRef,
-        info: BuiltinNodeType,
-        context: Context,
-    ) -> None:
-        values = self.builtin_values(child, context)
-        if values is not None and self.use():
-            value = values.generate(self.rand)
-            assert values.accepts(value), "Value generator violated its own constraints"
-            child.place(value)
-            return
-
-        result: str | int | float | bytes | bool | None
-        if info.kind == "identifier":
-            result = self.rand.choice(identifier_pool())
-        elif info.kind == "int":
-            result = self.rand.randint(0, 5)
-        elif info.kind == "string":
-            result = self.rand.choice(["some text", ""])
-        elif info.kind == "constant":
-            result = sample_constant(self.rand)
-
-        else:
-            assert False, "unknown kind: " + info.kind
-
-        child.place(result)
+    def choose_builtin(
+        self, child: NodeRef, info: BuiltinNodeType, context: Context
+    ) -> GeneratedValue:
+        """Select or replay a leaf value."""
+        raise NotImplementedError
 
     def generate_impl(
         self,
@@ -480,7 +449,7 @@ class AstGenerator:
     ) -> None:
         self.nodes += 1
         if isinstance(info, BuiltinNodeType):
-            self.generate_BuiltinNodeType(node, info, context)
+            node.place(self.choose_builtin(node, info, context))
             return
 
         depth += 1

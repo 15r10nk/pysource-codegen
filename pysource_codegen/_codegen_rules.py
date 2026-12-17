@@ -13,6 +13,7 @@ from .ast_info import comprehensions, deferred_definitions
 from ._declarations import ScopeDeclarations
 from ._values import available_identifiers
 from ._values import identifier_pool
+from ._values import sample_constant
 from ._values import StringValues
 from ._values import EscapeFreeConstants
 from ._values import FiniteValues
@@ -597,38 +598,46 @@ class StdGenerator(AstGenerator):
             return EscapeFreeConstants(allow_newlines=context.fstring_value_depth == 1)
         return None
 
-    def generate_BuiltinNodeType(
-        self,
-        child: NodeRef,
-        info: BuiltinNodeType,
-        context: Context,
-    ) -> None:
+    def choose_builtin(
+        self, child: NodeRef, info: BuiltinNodeType, context: Context
+    ) -> GeneratedValue:
         position = child.position
         if info.kind == "identifier":
             if position in _match_bindings:
                 if len(context.pending_captures) != 1:
                     raise Invalid("Expected one capture name")
                 (name,) = context.pending_captures
-                child.place(name)
-                return
+                return name
             used_names = _identifier_names(position, context)
-            if used_names is not None and self.use():
-                child.place(self.rand.choice(available_identifiers(used_names)))
-                return
-        elif position == ("Interpolation", "str") and self.use():
+            names = (
+                available_identifiers(used_names)
+                if used_names is not None and self.use()
+                else identifier_pool()
+            )
+            return self.rand.choice(names)
+        if position == ("Interpolation", "str") and self.use():
             # Derive expression text when unparsing, including after scope changes.
-            child.place(None)
-            return
-        elif position == ("ImportFrom", "level"):
+            return None
+        if position == ("ImportFrom", "level"):
             assert child.parent is not None
             node = child.parent.node
             assert isinstance(node, ast.ImportFrom)
             minimum = _minimum_import_level(node)
             if minimum and not self.use():
                 minimum = 0
-            child.place(self.rand.randint(minimum, 5))
-            return
-        super().generate_BuiltinNodeType(child, info, context)
+            return self.rand.randint(minimum, 5)
+
+        values = self.builtin_values(child, context)
+        if values is not None and self.use():
+            value = values.generate(self.rand)
+            assert values.accepts(value), "Value generator violated its own constraints"
+            return value
+        if info.kind == "int":
+            return self.rand.randint(0, 5)
+        if info.kind == "string":
+            return self.rand.choice(("some text", ""))
+        assert info.kind == "constant"
+        return sample_constant(self.rand)
 
     def allowed_child_types(
         self, node: NodeRef, ast_type_name: str, context: Context

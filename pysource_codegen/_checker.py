@@ -5,10 +5,12 @@ import sys
 
 from pysource_codegen._codegen_rules import StdGenerator
 from pysource_codegen._generator import Context
+from pysource_codegen._generator import GeneratedValue
 from pysource_codegen._generator import Invalid
 from pysource_codegen._generator import NodeRef
 from pysource_codegen._generator import Placement
 from pysource_codegen._utils import equal_ast
+from pysource_codegen.types import BuiltinNodeType
 from pysource_codegen.types import Field
 
 
@@ -116,7 +118,9 @@ class AstChecker(StdGenerator):
             raise Invalid
         return placement
 
-    def generate_BuiltinNodeType(self, child, info, context):
+    def choose_builtin(
+        self, child: NodeRef, info: BuiltinNodeType, context: Context
+    ) -> GeneratedValue:
         target_value = child.target
         # Optional None values are handled by choose_placement before replay.
         # A constant may itself be None; the other builtin kinds require values.
@@ -128,4 +132,4 @@ class AstChecker(StdGenerator):
         values = self.builtin_values(child, context)
         if values is not None and not values.accepts(target_value):
             raise Invalid
-        child.place(target_value)
+        return target_value
