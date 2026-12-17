@@ -116,16 +116,17 @@ def _future_import_allowed(node: NodeRef) -> bool:
     if node.parent is None or node.position != ("Module", "body"):
         return False
     assert isinstance(node.parent.node, ast.Module)
-    assert node.parent_attr_index is not None
-    for index, statement in enumerate(node.parent.node.body[: node.parent_attr_index]):
-        if (
-            index == 0
-            and isinstance(statement, ast.Expr)
-            and isinstance(statement.value, ast.Constant)
-            and isinstance(statement.value.value, str)
+    index = node.parent_attr_index
+    assert index is not None
+    if index:
+        # Earlier directives have already checked their predecessors.
+        previous = node.parent.node.body[index - 1]
+        if not _is_future_import(previous) and not (
+            index == 1
+            and isinstance(previous, ast.Expr)
+            and isinstance(previous.value, ast.Constant)
+            and isinstance(previous.value.value, str)
         ):
-            continue
-        if not _is_future_import(statement):
             return False
     return all(alias.name in __future__.all_feature_names for alias in node.node.names)
 
