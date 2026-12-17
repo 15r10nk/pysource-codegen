@@ -955,12 +955,13 @@ class StdGenerator(AstGenerator):
             # nested in a type scope: walrus escapes the comprehension boundary, so it
             # would still target the type scope (which has no function frame).
             raise Invalid
-        if (py314plus or context.future_annotations) and (
-            context.in_annotation_return_scope or context.in_ann_assign_annotation
+        # A filter executes in the comprehension scope just like its result.
+        # The enclosing lazy annotation only forbids direct assignments.
+        if (
+            (py314plus or context.future_annotations)
+            and not context.in_comprehension_scope
+            and (context.in_annotation_return_scope or context.in_ann_assign_annotation)
         ):
-            # Lazy (3.14+) and postponed annotations forbid := directly in
-            # arg.annotation / returns / AnnAssign.annotation.
-            # ClassDef.bases/keywords are still eager, so walrus is allowed there.
             raise Invalid
 
     def check_child_Nonlocal(
