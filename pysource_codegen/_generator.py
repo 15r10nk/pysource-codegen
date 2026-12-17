@@ -17,6 +17,7 @@ from ._blocks import BlockBudget, ComprehensionBudget
 from .types import BuiltinNodeType
 from .types import Field
 from .types import NodeType
+from .types import TypeInfo
 from .types import UnionNodeType
 from ._values import identifier_pool
 from ._values import sample_constant
@@ -508,7 +509,7 @@ class AstGenerator:
     def generate_impl(
         self,
         child: NodeRef,
-        info: NodeType | UnionNodeType | BuiltinNodeType,
+        info: TypeInfo,
         depth: int,
         context: Context,
     ) -> None:

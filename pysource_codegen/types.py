@@ -6,11 +6,13 @@ from functools import lru_cache
 from typing import Literal
 from typing import Union
 
+BuiltinKind = Literal["identifier", "int", "string", "constant"]
+
 
 @dataclass(frozen=True)
 class Field:
     position: tuple[str, str]
-    info: NodeType | UnionNodeType | BuiltinNodeType
+    info: TypeInfo
     optional: bool
     repeated: bool
 
@@ -25,15 +27,13 @@ class NodeType:
 
 @dataclass
 class BuiltinNodeType:
-    kind: Union[
-        Literal["identifier"], Literal["int"], Literal["string"], Literal["constant"]
-    ]
+    kind: BuiltinKind
 
 
 @dataclass(eq=False)
 class UnionNodeType:
     name: str
-    options: dict[str, NodeType]
+    options: dict[str, NodeType] = field(default_factory=dict)
 
     @lru_cache
     def candidates(self, allowed: frozenset[str] | None) -> tuple[str, ...]:
@@ -41,3 +41,6 @@ class UnionNodeType:
         if allowed is None:
             return tuple(self.options)
         return tuple(name for name in self.options if name in allowed)
+
+
+TypeInfo = Union[NodeType, UnionNodeType, BuiltinNodeType]

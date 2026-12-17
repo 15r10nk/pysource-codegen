@@ -4,15 +4,14 @@ import ast
 import inspect
 import sys
 from typing import cast
-from typing import Literal
 
+from .types import BuiltinKind
 from .types import BuiltinNodeType
 from .types import Field
 from .types import NodeType
+from .types import TypeInfo
 from .types import UnionNodeType
 
-# Narrow, reusable aliases for literals used in the type model
-BuiltinKind = Literal["identifier", "int", "string", "constant"]
 comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
 
 _linked_list_fields: dict[str, tuple[str, ...]] = {
@@ -38,7 +37,7 @@ _fields_first: dict[str, tuple[str, ...]] = {
 }
 
 
-type_infos: dict[str, NodeType | BuiltinNodeType | UnionNodeType] = {}
+type_infos: dict[str, TypeInfo] = {}
 
 
 def _read_fields(node: NodeType, fields_text: str) -> None:
@@ -62,7 +61,7 @@ def _read_fields(node: NodeType, fields_text: str) -> None:
     node.fields.extend(fields.values())
 
 
-def get_info(name: str) -> NodeType | BuiltinNodeType | UnionNodeType:
+def get_info(name: str) -> TypeInfo:
     if name in type_infos:
         return type_infos[name]
 
@@ -75,7 +74,7 @@ def get_info(name: str) -> NodeType | BuiltinNodeType | UnionNodeType:
     doc = (inspect.getdoc(ast_type) or "").replace("\n", " ")
     # Register each type before following recursive references in its schema.
     if doc.startswith(f"{name} = "):
-        union = UnionNodeType(name, {})
+        union = UnionNodeType(name)
         type_infos[name] = union
         for alternative in doc.partition(" = ")[2].split(" | "):
             option = alternative.partition("(")[0]
