@@ -61,26 +61,28 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         return node
 
     def visit_Nonlocal(self, node: ast.Nonlocal) -> ast.stmt:
-        allowed = self.visible.difference(
-            self.used_names, self.used_globals, self.type_parameters
-        )
+        forbidden = self.used_names, self.used_globals, self.type_parameters
         if not hasattr(node, "names"):
-            allowed -= self.annotated_names
+            allowed = self.visible.difference(*forbidden, self.annotated_names)
             if not allowed:
                 # The statement is still pending. Complete the slot as Pass.
                 return ast.Pass()
             node.names = self.choose_names(sorted(allowed))
-        if not node.names or any(name not in allowed for name in node.names):
+        if (
+            not node.names
+            or not self.visible.issuperset(node.names)
+            or any(not names.isdisjoint(node.names) for names in forbidden)
+        ):
             raise Invalid("Invalid nonlocal binding")
         self.used_nonlocals.update(node.names)
         return node
 
     def visit_Global(self, node: ast.Global) -> ast.stmt:
-        forbidden = self.used_names | self.used_nonlocals
+        forbidden = self.used_names, self.used_nonlocals
         if not hasattr(node, "names"):
-            forbidden |= self.annotated_names
-            node.names = self.choose_names(available_identifiers(forbidden))
-        if not node.names or any(name in forbidden for name in node.names):
+            excluded = self.annotated_names.union(*forbidden)
+            node.names = self.choose_names(available_identifiers(excluded))
+        if not node.names or any(not names.isdisjoint(node.names) for names in forbidden):
             raise Invalid("Invalid global declaration")
         self.used_globals.update(node.names)
         return node
