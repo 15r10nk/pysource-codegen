@@ -1217,9 +1217,12 @@ class StdGenerator(AstGenerator):
                 raise Invalid("Reserved type parameter name")
             used_names = _identifier_names(child.position, context)
             if used_names is not None:
-                if value in used_names:
+                # Parameter names are local symbols. Call keywords and
+                # class-pattern attributes keep their spelling.
+                name = context.scope.mangle(value) if kind == "arg" else value
+                if name in used_names:
                     raise Invalid("Duplicate parameter, keyword or pattern attribute")
-                used_names.add(value)
+                used_names.add(name)
         if attr == "names" and kind == "Global" and context.function is not None:
             assert context.function.global_names is not None
             context.function.global_names.add(context.scope.mangle(value))
