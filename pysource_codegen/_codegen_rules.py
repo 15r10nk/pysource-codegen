@@ -955,12 +955,8 @@ class StdGenerator(AstGenerator):
             # nested in a type scope: walrus escapes the comprehension boundary, so it
             # would still target the type scope (which has no function frame).
             raise Invalid
-        # A filter executes in the comprehension scope just like its result.
-        # The enclosing lazy annotation only forbids direct assignments.
-        if (
-            (py314plus or context.future_annotations)
-            and not context.in_comprehension_scope
-            and (context.in_annotation_return_scope or context.in_ann_assign_annotation)
+        if (py314plus or context.future_annotations) and (
+            context.in_annotation_return_scope or context.in_ann_assign_annotation
         ):
             raise Invalid
 
@@ -1206,53 +1202,46 @@ class StdGenerator(AstGenerator):
             ctx.in_lazy_import = False
 
     @staticmethod
-    def _comprehension_context(ctx: Context, kind: str, attr: str) -> None:
-        ctx.in_comprehension = True
-        # Walruses can escape to the enclosing type scope.
-        if ctx.in_type_scope:
-            ctx.in_comprehension_in_type_scope = True
-        if kind == "GeneratorExp":
+    def _enter_comprehension_scope(ctx: Context, generator: bool) -> None:
+        # Results, targets, filters and later iterables share the same scope.
+        # Only the first iterable belongs to the enclosing scope.
+        if generator:
+            ctx.function = None
+            ctx.can_await = True
+            ctx.in_type_scope = False
             ctx.in_comprehension_in_ann_assign_annotation = False
-        elif ctx.in_ann_assign_annotation:
-            ctx.in_comprehension_in_ann_assign_annotation = True
-
-        if not py311plus:
-            # Await inherited from a generator expression cannot enter an
-            # eager comprehension's implicit function before Python 3.11.
-            if (
-                kind != "GeneratorExp"
-                and not ctx.in_async_context
-                and not ctx.in_comprehension_in_ann_assign_annotation
+        else:
+            if ctx.in_ann_assign_annotation:
+                ctx.in_comprehension_in_ann_assign_annotation = True
+            if not py311plus and not (
+                ctx.in_async_context or ctx.in_comprehension_in_ann_assign_annotation
             ):
                 ctx.can_await = False
+        if not py311plus:
             ctx.in_async_context = False
+        ctx.in_comprehension_scope = True
+        ctx.in_comprehension_target = False
+        ctx.in_ann_assign_annotation = False
+        ctx.in_typed_func_annotation_in_class = False
+        ctx.in_annotation_return_scope = False
 
+    def _comprehension_context(self, ctx: Context, kind: str, attr: str) -> None:
+        ctx.in_comprehension = True
+        if ctx.in_type_scope:
+            ctx.in_comprehension_in_type_scope = True
         if attr != "generators":
             _blocks.enter_result(ctx)
-            ctx.in_comprehension_target = False
-            ctx.in_comprehension_scope = True
-            ctx.in_ann_assign_annotation = False
-            ctx.in_typed_func_annotation_in_class = False
-            ctx.in_annotation_return_scope = False
-            if kind == "GeneratorExp":
-                ctx.function = None
-                ctx.can_await = True
-                ctx.in_type_scope = False
+            self._enter_comprehension_scope(ctx, kind == "GeneratorExp")
 
-    @staticmethod
-    def _clause_context(ctx: Context, node: NodeRef, attr: str) -> None:
+    def _clause_context(self, ctx: Context, node: NodeRef, attr: str) -> None:
         if attr == "iter":
             _blocks.enter_iterable(ctx, node.parent_attr_index)
             ctx.in_comprehension_iter = True
-            # Only the first iterable belongs to the surrounding scope.
             if node.parent_attr_index == 0:
                 return
+        assert node.parent is not None
+        self._enter_comprehension_scope(ctx, isinstance(node.parent.node, ast.GeneratorExp))
         ctx.in_comprehension_target = attr == "target"
-        ctx.in_comprehension_scope = True
-        if node.parent is not None and isinstance(node.parent.node, ast.GeneratorExp):
-            ctx.function = None
-            if attr in ("ifs", "iter"):
-                ctx.can_await = True
 
     @staticmethod
     def _annotation_context(
