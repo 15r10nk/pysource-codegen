@@ -1219,7 +1219,11 @@ class StdGenerator(AstGenerator):
             if used_names is not None:
                 # Parameter names are local symbols. Call keywords and
                 # class-pattern attributes keep their spelling.
-                name = context.scope.mangle(value) if kind == "arg" else value
+                # A class provides its own prefix after its name is known.
+                private = kind == "arg" or (
+                    kind in _type_parameter_nodes and node.position[0] != "ClassDef"
+                )
+                name = context.scope.mangle(value) if private else value
                 if name in used_names:
                     raise Invalid("Duplicate parameter, keyword or pattern attribute")
                 used_names.add(name)
@@ -1387,7 +1391,10 @@ class StdGenerator(AstGenerator):
             # A nested lambda may contain a deferred walrus target.
             for interpolation in inherited.annotation_text:
                 interpolation.str = f"({unparse(interpolation.value)})"
-        if not inherited.has_declarations and not inherited.bodies:
+        if not (
+            inherited.has_declarations or inherited.bodies
+            or (isinstance(owner, ast.ClassDef) and getattr(owner, "type_params", ()))
+        ):
             return tree
 
         # Only functions contribute local names to their nested bodies.
@@ -1395,11 +1402,14 @@ class StdGenerator(AstGenerator):
             owner, (ast.FunctionDef, ast.AsyncFunctionDef)
         ):
             tree = self._resolve_declarations(tree, context, owner)
-        if isinstance(owner, ast.ClassDef) and inherited.bodies:
-            type_params = {
-                inherited.mangle(param.name) for param in getattr(owner, "type_params", ())
-            }
-            inherited.visible = (inherited.visible - type_params) | _class_cells
+
+        if isinstance(owner, ast.ClassDef):
+            params = getattr(owner, "type_params", ())
+            symbols = {inherited.mangle(param.name) for param in params}
+            if len(symbols) != len(params):
+                raise Invalid("Duplicate class type parameter")
+            if inherited.bodies:
+                inherited.visible = (inherited.visible - symbols) | _class_cells
 
         if owner is not None:
             assert isinstance(tree, ast.Module)
