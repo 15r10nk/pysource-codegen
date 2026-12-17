@@ -652,8 +652,7 @@ class StdGenerator(AstGenerator):
             and not py313plus
             and (child_name in comprehensions or child_name == "Lambda")
             and (
-                context.in_typed_func_annotation_in_class
-                or (context.in_type_scope and context.scope_kind == "class")
+                (context.in_type_scope and context.scope_kind == "class")
                 or (child_name == "Lambda" and context.in_type_alias_in_class)
             )
         ):
@@ -979,7 +978,6 @@ class StdGenerator(AstGenerator):
         ctx.in_comprehension_in_type_scope = False
         ctx.in_type_scope = False
         ctx.in_restricted_annotation = False
-        ctx.in_typed_func_annotation_in_class = False
         if ctx.scope_kind == "function":
             ctx.in_trystar_handler = False
         if kind != "Lambda":
@@ -999,7 +997,6 @@ class StdGenerator(AstGenerator):
             ctx.can_await = False
         ctx.in_comprehension_scope = True
         ctx.in_comprehension_target = False
-        ctx.in_typed_func_annotation_in_class = False
         ctx.in_restricted_annotation = False
 
     def _comprehension_context(self, ctx: Context, kind: str, attr: str) -> None:
@@ -1044,12 +1041,8 @@ class StdGenerator(AstGenerator):
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = True
 
-        if ctx.scope_kind == "class":
-            if position == ("TypeAlias", "value"):
-                ctx.in_type_alias_in_class = True
-            # A non-generic argument annotation resets the inherited restriction.
-            if generic or position == ("arg", "annotation"):
-                ctx.in_typed_func_annotation_in_class = generic
+        if ctx.scope_kind == "class" and position == ("TypeAlias", "value"):
+            ctx.in_type_alias_in_class = True
 
         if annotation_scope(node, position, compiler_profile):
             ctx.function = None

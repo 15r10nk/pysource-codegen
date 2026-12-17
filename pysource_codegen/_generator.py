@@ -137,9 +137,6 @@ class Context:
     fstring_format_depth: int = 0
     # Nesting depth of FormattedValue.value in the ancestor chain
     fstring_value_depth: int = 0
-    # Python 3.12 restricts lambdas and comprehensions in annotations of
-    # generic definitions inside classes. Type parameters are generated first.
-    in_typed_func_annotation_in_class: bool = False
 
     def copy(self) -> Context:
         new = Context.__new__(Context)
