@@ -87,7 +87,9 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
     def visit_Import(self, node: ast.Import | ast.ImportFrom) -> ast.stmt:
         for alias in node.names:
             if alias.name != "*":
-                self.name_assigned(alias.asname or alias.name.split(".", 1)[0])
+                # DEF_IMPORT provides a binding for nested functions, but does
+                # not count as a prior use or assignment for global/nonlocal.
+                self.locals.add(alias.asname or alias.name.split(".", 1)[0])
         return node
 
     visit_ImportFrom = visit_Import
