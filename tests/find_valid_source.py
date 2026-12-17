@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from pysource_codegen._codegen import generate_ast
 from pysource_codegen._codegen import is_valid_ast
 from pysource_codegen._codegen import unparse
 from pysource_codegen._codegen_rules import StdGenerator
@@ -86,9 +85,9 @@ def probe_valid_source(seed: int) -> str | None:
         ignored_something = False
 
         try:
-            tree = generate_ast(
-                seed, node_limit=200, depth_limit=5, generator_type=TestGenerator
-            )
+            # Like generate(), unparse directly. Parsing the candidate supplies
+            # source locations for the compiler and checker.
+            tree = TestGenerator(seed, node_limit=200, depth_limit=5).generate("Module")
         except Invalid:
             # Skipping a rule can make the remaining capture budget impossible.
             # Keep exploring, but surface failures in unmodified generation.
