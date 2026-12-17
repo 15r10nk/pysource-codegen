@@ -1378,15 +1378,7 @@ class StdGenerator(AstGenerator):
     ) -> ast.AST:
         inherited = context.scope
         if inherited.walrus_targets:
-            # Statements are generated in body order. Keep that order and
-            # visit each affected statement once, even with multiple targets.
-            targets = inherited.walrus_targets
-            resolve_walrus_targets(
-                dict.fromkeys(targets.values()),
-                set() if self.replaying else set(targets),
-                self._choose_walrus_name,
-                allow_target_reads=py312plus,
-            )
+            resolve_walrus_targets(inherited, self._choose_walrus_name, replaying=self.replaying)
         if sys.version_info >= (3, 14):
             # A nested lambda may contain a deferred walrus target.
             for interpolation in inherited.annotation_text:

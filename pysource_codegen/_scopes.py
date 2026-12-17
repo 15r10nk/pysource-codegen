@@ -7,13 +7,14 @@ scope. Visitors enter nested scopes only when their analysis needs them.
 from __future__ import annotations
 
 import ast
+import sys
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Callable, TYPE_CHECKING
 
-from ._generator import Invalid
+from ._generator import DeferredScope, Invalid
 from ._limits import compiler_profile
 
 if TYPE_CHECKING:
@@ -80,11 +81,12 @@ class CompilerOrderVisitor(ast.NodeVisitor):
 class _TargetNames(CompilerOrderVisitor):
     """Count names in iteration targets, stopping at nested scopes."""
 
-    def __init__(self) -> None:
+    def __init__(self, scope: DeferredScope) -> None:
+        self.scope = scope
         self.names: Counter[str] = Counter()
 
     def visit_Name(self, node: ast.Name) -> None:
-        self.names[node.id] += 1
+        self.names[self.scope.mangle(node.id)] += 1
 
     def visit_comprehension_body(self, node) -> None:
         pass
@@ -116,17 +118,24 @@ class _ComprehensionState:
     in_target: bool = False
 
 
+# Earlier compilers looked up an assignment expression's original spelling
+# against already-mangled iteration names. Later targets always use symbols.
+_mangle_walrus = sys.version_info >= (3, 12, 3) or (
+    (3, 11, 9) <= sys.version_info < (3, 12)
+)
+
+
 class _WalrusTargets(CompilerOrderVisitor):
     def __init__(
         self,
-        pending: set[ast.Name],
+        scope: DeferredScope,
         choose: Callable[[Callable[[str], bool]], str],
         *,
-        allow_target_reads: bool,
+        replaying: bool,
     ) -> None:
-        self.pending = pending
+        self.scope = scope
+        self.pending: set[ast.Name] = set() if replaying else set(scope.walrus_targets)
         self.choose = choose
-        self.allow_target_reads = allow_target_reads
         self.scopes: list[_ComprehensionState] = []
 
     def visit_Lambda(self, node: ast.Lambda):
@@ -140,7 +149,7 @@ class _WalrusTargets(CompilerOrderVisitor):
             self.scopes = enclosing
 
     def visit_comprehension_body(self, node):
-        targets = _TargetNames()
+        targets = _TargetNames(self.scope)
         for generator in node.generators:
             targets.visit(generator.target)
         state = _ComprehensionState(
@@ -166,13 +175,14 @@ class _WalrusTargets(CompilerOrderVisitor):
     def visit_Name(self, node: ast.Name) -> ast.Name:
         if self.scopes and self.scopes[-1].in_target:
             state = self.scopes[-1]
-            state.remaining_target_names[node.id] -= 1
+            name = self.scope.mangle(node.id)
+            state.remaining_target_names[name] -= 1
             # Nested comprehensions only see bindings visited so far.
             # Later targets constrain assignments in their own scope.
             if isinstance(node.ctx, ast.Store):
-                state.bindings.add(node.id)
+                state.bindings.add(name)
             elif isinstance(node.ctx, ast.Load):
-                state.target_reads.add(node.id)
+                state.target_reads.add(name)
         return node
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> ast.NamedExpr:
@@ -189,6 +199,9 @@ class _WalrusTargets(CompilerOrderVisitor):
         distant = self.scopes[:-2] if pending and state and state.inline else ()
 
         def allowed(name: str) -> bool:
+            symbol = self.scope.mangle(name)
+            if _mangle_walrus:
+                name = symbol
             for outer in distant:
                 if outer.remaining_target_names[name]:
                     return False
@@ -196,14 +209,14 @@ class _WalrusTargets(CompilerOrderVisitor):
                 if name in scope.bindings or (
                     name in scope.target_reads
                     and (
-                        not self.allow_target_reads
+                        sys.version_info < (3, 12)
                         or name in scope.completed_assignments
                     )
                 ):
                     return False
             # The compiler registers the walrus before visiting its value.
             # A subsequent read in this scope's iteration target conflicts.
-            return state is None or state.remaining_target_names[name] == 0
+            return state is None or state.remaining_target_names[symbol] == 0
 
         if pending:
             target.id = self.choose(allowed)
@@ -213,21 +226,21 @@ class _WalrusTargets(CompilerOrderVisitor):
 
         self.visit(node.value)
         if state is not None:
-            state.completed_assignments.add(target.id)
+            state.completed_assignments.add(self.scope.mangle(target.id))
         return node
 
 
 def resolve_walrus_targets(
-    roots: Iterable[ast.AST],
-    pending: set[ast.Name],
+    scope: DeferredScope,
     choose: Callable[[Callable[[str], bool]], str],
     *,
-    allow_target_reads: bool,
+    replaying: bool,
 ) -> None:
-    visitor = _WalrusTargets(pending, choose, allow_target_reads=allow_target_reads)
-    for root in roots:
+    visitor = _WalrusTargets(scope, choose, replaying=replaying)
+    # Visit affected statements once, in body order, even with multiple targets.
+    for root in dict.fromkeys(scope.walrus_targets.values()):
         visitor.visit(root)
-    assert not pending, "Every pending walrus target must be resolved at scope completion"
+    assert not visitor.pending, "Every pending walrus target must be resolved at scope completion"
 
 
 def annotation_scope(
