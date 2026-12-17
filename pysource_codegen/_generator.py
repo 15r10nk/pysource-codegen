@@ -391,7 +391,7 @@ class AstGenerator:
         context: Context,
         attr_length: Callable[[str], int],
     ) -> None:
-        """Plan child constraints once list lengths are available."""
+        """Plan child constraints for nodes with fields."""
 
     def allowed_placements(
         self, child: NodeRef, context: Context
@@ -418,6 +418,8 @@ class AstGenerator:
     ) -> None:
         new_result = info.ast_type.__new__(info.ast_type)
         node.place(new_result)
+        if not info.fields:
+            return
 
         lengths: dict[str, int] | None = None
 

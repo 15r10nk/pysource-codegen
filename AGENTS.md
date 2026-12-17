@@ -96,7 +96,7 @@ Abstract base class for generation.  Subclasses override hooks:
 | `none_allowed(parent, parents)` | Whether a `?`-quantity field may be `None` here |
 | `allowed_placements(child, context)` | Shared allowed decisions for optional fields (`Placement.CHILD` or `Placement.NONE`) |
 | `builtin_values(child, context)` | Value domain with `generate(rand)` and `accepts(value)` methods, or `None` for legacy leaf generation |
-| `prepare_node(node, context, attr_length)` | Plan capture-bearing child slots using the chosen list lengths |
+| `prepare_node(node, context, attr_length)` | Prepare nodes with fields and plan capture slots using list lengths |
 | `context_after(context, child_context, child)` | Check completed fields and advance shared state without repairing the field |
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
 | `_should_place_none(child, context)` | Whether to place `None` for an optional field (overridden in `AstChecker`) |
