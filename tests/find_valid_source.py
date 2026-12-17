@@ -66,6 +66,10 @@ def probe_valid_source(seed: int) -> str | None:
             stop: bool,
             context: Context,
         ) -> str:
+            if info.name == "expr_context":
+                # Load, Store and Del are recovered by parsing the source.
+                return super().choose_child_type(child, info, stop, context)
+
             if not ignored_something and self.union_index < len(prefix):
                 self.current_index, choices = prefix[self.union_index]
                 self.union_index += 1
