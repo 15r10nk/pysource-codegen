@@ -27,8 +27,18 @@ def source_bug_found(code: str) -> bool:
     return not is_valid_ast(tree)
 
 
+def _search_limits(seed: int) -> tuple[int, int]:
+    # find_new_issue uses the low bit to select the probe. Vary depth and
+    # budget independently on the remaining bits, keeping most runs small.
+    bucket = (seed // 2) % 32
+    depth = 10 if bucket < 4 else 5
+    budget = 400 if bucket in (0, 16) else 200
+    return depth, budget
+
+
 def probe_valid_source(seed: int) -> str | None:
     """Disable one reachable restriction per run and check the resulting source."""
+    depth, budget = _search_limits(seed)
     ignore_index = 0
     ignored_something = True
     # Until the ignored decision, each trial follows the same path. Reuse
@@ -87,7 +97,8 @@ def probe_valid_source(seed: int) -> str | None:
         try:
             # Like generate(), unparse directly. Parsing the candidate supplies
             # source locations for the compiler and checker.
-            tree = TestGenerator(seed, node_limit=200, depth_limit=5).generate("Module")
+            generator = TestGenerator(seed, node_limit=budget, depth_limit=depth)
+            tree = generator.generate("Module")
         except Invalid:
             # Skipping a rule can make the remaining capture budget impossible.
             # Keep exploring, but surface failures in unmodified generation.
