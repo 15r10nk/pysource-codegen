@@ -65,26 +65,20 @@ class CompilerOrderVisitor(ast.NodeVisitor):
         return node
 
 
-class _ScopeNames(CompilerOrderVisitor):
+class _TargetNames(CompilerOrderVisitor):
+    """Count names in iteration targets, stopping at nested scopes."""
+
     def __init__(self) -> None:
-        self.names: list[ast.Name] = []
+        self.names: Counter[str] = Counter()
 
-    def visit_Name(self, node: ast.Name):
-        self.names.append(node)
-        return node
+    def visit_Name(self, node: ast.Name) -> None:
+        self.names[node.id] += 1
 
-    def visit_lambda_body(self, node: ast.Lambda):
-        return node
+    def visit_lambda_body(self, node: ast.Lambda) -> None:
+        pass
 
-    def visit_comprehension_body(self, node):
-        return node
-
-
-def scope_names(node: ast.AST | None) -> list[ast.Name]:
-    visitor = _ScopeNames()
-    if node is not None:
-        visitor.visit(node)
-    return visitor.names
+    def visit_comprehension_body(self, node) -> None:
+        pass
 
 
 class _WalrusBindings(CompilerOrderVisitor):
@@ -137,13 +131,10 @@ class _WalrusTargets(CompilerOrderVisitor):
             self.scopes = enclosing
 
     def visit_comprehension_body(self, node):
-        state = _ComprehensionState(
-            Counter(
-                name.id
-                for generator in node.generators
-                for name in scope_names(generator.target)
-            )
-        )
+        targets = _TargetNames()
+        for generator in node.generators:
+            targets.visit(generator.target)
+        state = _ComprehensionState(targets.names)
         self.scopes.append(state)
         try:
             return super().visit_comprehension_body(node)
