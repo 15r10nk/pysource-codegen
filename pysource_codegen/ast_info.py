@@ -88,7 +88,7 @@ def get_info(name: str) -> NodeType | BuiltinNodeType | UnionNodeType:
                             quantity = "*?"
 
                         fields[field_name] = Field(
-                            field_name,
+                            (type_name, field_name),
                             get_info(field_type),
                             optional="?" in quantity,
                             repeated="*" in quantity,

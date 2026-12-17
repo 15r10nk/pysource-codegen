@@ -203,37 +203,30 @@ class Context:
 
 
 class NodeRef:
-    __slots__ = ("parent", "parent_attr", "parent_attr_index", "node", "field_length")
+    __slots__ = ("parent", "position", "parent_attr_index", "node", "field_length")
 
     def __init__(
         self,
         parent: NodeRef | None = None,
-        parent_attr: str = "",
+        position: tuple[str, str] = ("", ""),
         parent_attr_index: int | None = None,
-        node: GeneratedValue = None,
     ) -> None:
         self.parent = parent
-        self.parent_attr = parent_attr
+        self.position = position
         self.parent_attr_index = parent_attr_index
-        self.node = node
+        self.node: GeneratedValue = None
         # Selected length of the list field currently being generated.
         self.field_length: int | None = None
-
-    def parent_signature(self) -> tuple[str, str]:
-        assert self.parent is not None
-        return (type(self.parent.node).__name__, self.parent_attr)
-
-    def unknown_attr(self, attr, index=None):
-        return NodeRef(self, attr, index, None)
 
     def place(self, value: GeneratedValue) -> None:
         """Store a value at this reference before generating its children."""
         if self.parent is not None:
             owner = self.parent.node
+            _, attr = self.position
             if self.parent_attr_index is None:
-                setattr(owner, self.parent_attr, value)
+                setattr(owner, attr, value)
             else:
-                getattr(owner, self.parent_attr).append(value)
+                getattr(owner, attr).append(value)
         self.node = value
 
     def value_in(self, tree: ast.AST) -> GeneratedValue:
@@ -242,7 +235,7 @@ class NodeRef:
             return tree
 
         parent = self.parent.value_in(tree)
-        value = getattr(parent, self.parent_attr)
+        value = getattr(parent, self.position[1])
         if self.parent_attr_index is not None:
             return value[self.parent_attr_index]
         return value
@@ -258,15 +251,11 @@ class NodeRef:
     def __repr__(self):
         return self._path() + f": {type(self.node).__name__}"
 
-    def _path(self):
-        result = ""
+    def _path(self) -> str:
         if self.parent is None:
-            result = "root"
-        else:
-            result = repr(self.parent)
-        if self.parent_attr:
-            result += f".{self.parent_attr}"
-        if self.parent_attr_index:
+            return "root"
+        result = f"{self.parent!r}.{self.position[1]}"
+        if self.parent_attr_index is not None:
             result += f"[{self.parent_attr_index}]"
         return result
 
@@ -446,7 +435,7 @@ class AstGenerator:
         self.prepare_node(node, context, attr_length)
 
         def generate_field(field: Field, context: Context) -> None:
-            attr_name = field.name
+            _, attr_name = field.position
             indices: range | tuple[None]
             if field.repeated:
                 setattr(new_result, attr_name, [])
@@ -458,7 +447,7 @@ class AstGenerator:
                 indices = (None,)
 
             for index in indices:
-                child = node.unknown_attr(attr_name, index)
+                child = NodeRef(node, field.position, index)
                 child_context = self.context_before(context, child)
                 if field.optional and self._should_place_none(child, child_context):
                     child.place(None)

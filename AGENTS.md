@@ -68,13 +68,12 @@ run_all.py                # Run tests across multiple Python versions
 A lightweight wrapper that tracks the path from the tree root to any node:
 
 ```
-NodeRef(parent, parent_attr, parent_attr_index, node)
+NodeRef(parent, position, parent_attr_index)
 ```
 
 Key methods:
-- `parent_signature()` — the parent node's type name and the field containing this child.
+- `position` — the parent type and field name, shared with the schema.
 - `value_in(tree)` — reads the value at the same path in another tree (used by `AstChecker`).
-- `unknown_attr(attr, index=None)` — create a child ref whose node is not yet known (used during generation before the child is placed).
 - `place(value)` — store the selected value at the reference's position and keep it available for child generation or field validation.
 
 During list generation, `field_length` records the selected length on the parent
@@ -308,7 +307,7 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 
 ## Common Pitfalls
 
-- Use `node_ref.unknown_attr(attr_name, index)` to give `generate_impl` the child's path before its value has been selected.
+- Use `NodeRef(node_ref, field.position, index)` to give `generate_impl` the child's path before its value has been selected.
 
 - **Enumerate order** — `for i, e in enumerate(value)` (not `e, i`).
 

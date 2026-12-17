@@ -53,6 +53,7 @@ _annotation_owners = {
     "FunctionDef", "AsyncFunctionDef", "ClassDef", "arg", "AnnAssign",
     "TypeAlias", *_type_parameter_nodes,
 }
+_match_bindings = {("MatchAs", "name"), ("MatchStar", "name"), ("MatchMapping", "rest")}
 _store_targets = {
     ("For", "target"),
     ("AsyncFor", "target"),
@@ -79,7 +80,7 @@ _type_scope_fields = {
 
 
 def _is_format_spec(node: NodeRef) -> bool:
-    return node.parent is not None and node.parent_signature() in (
+    return node.parent is not None and node.position in (
         ("FormattedValue", "format_spec"),
         ("Interpolation", "format_spec"),
     )
@@ -108,7 +109,7 @@ def _is_future_import(node: ast.AST) -> bool:
 
 def _future_import_allowed(node: NodeRef) -> bool:
     assert isinstance(node.node, ast.ImportFrom)
-    if node.parent is None or node.parent_signature() != ("Module", "body"):
+    if node.parent is None or node.position != ("Module", "body"):
         return False
     assert isinstance(node.parent.node, ast.Module)
     assert node.parent_attr_index is not None
@@ -228,7 +229,7 @@ _pattern_singletons = FiniteValues((None, True, False))
 
 
 def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
-    position = node.parent_signature()
+    position = node.position
     kind: PatternKind
     key = node
     offset: int | float | complex = 0
@@ -238,7 +239,7 @@ def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
         key = node.parent
         assert isinstance(key.node, ast.UnaryOp)
         sign = -1 if isinstance(key.node.op, ast.USub) else 1
-        position = node.parent.parent_signature()
+        position = node.parent.position
         kind = "number"
     else:
         kind = "literal" if position[0] == "MatchValue" else "key"
@@ -253,7 +254,7 @@ def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
         sign = -1 if isinstance(key.node.op, ast.Sub) else 1
     excluded = (
         frozenset(context.pattern_keys)
-        if key.parent_signature() == ("MatchMapping", "keys")
+        if key.position == ("MatchMapping", "keys")
         else frozenset()
     )
     return PatternValues(kind, excluded, offset, sign)
@@ -347,34 +348,13 @@ class StdGenerator(AstGenerator):
     def _add_match_used_names(self, context: Context, names: Iterable[str]) -> None:
         context.match_used_names = context.match_used_names | frozenset(names)
 
-    def _is_match_binding_identifier(self, node: NodeRef) -> bool:
-        return sys.version_info >= (3, 10) and (
-            (node.parent_attr == "name" and isinstance(node.parent.node, ast.MatchAs))  # type: ignore[union-attr]
-            or (
-                node.parent_attr == "name"
-                and isinstance(node.parent.node, ast.MatchStar)  # type: ignore[union-attr]
-            )
-            or (
-                node.parent_attr == "rest"
-                and isinstance(node.parent.node, ast.MatchMapping)  # type: ignore[union-attr]
-            )
-        )
-
-    def _is_direct_match_or_alternative(self, node: NodeRef) -> bool:
-        return (
-            sys.version_info >= (3, 10)
-            and node.parent is not None
-            and node.parent_attr == "patterns"
-            and isinstance(node.parent.node, ast.MatchOr)
-        )
-
     def _match_or_slot_has_later_alternatives(
         self,
         node: NodeRef,
         context: Context,
     ) -> bool:
         return (
-            self._is_direct_match_or_alternative(node)
+            node.position == ("MatchOr", "patterns")
             and node.parent_attr_index is not None
             and node.parent_attr_index < context.match_or_pattern_count - 1
         )
@@ -401,11 +381,7 @@ class StdGenerator(AstGenerator):
         )
 
     def child_selected(self, child: NodeRef, context: Context) -> None:
-        if child.parent_attr != "value" or context.function is None:
-            return
-        parent = child.parent
-        assert parent is not None
-        if isinstance(parent.node, ast.Return):
+        if child.position == ("Return", "value") and context.function is not None:
             context.function.has_value_return = True
 
     def prepare_node(
@@ -558,7 +534,7 @@ class StdGenerator(AstGenerator):
         placements = super().allowed_placements(child, context)
         assert child.parent is not None
         parent = child.parent.node
-        position = child.parent_signature()
+        position = child.position
         if (
             position == ("Return", "value")
             and context.function is not None
@@ -589,11 +565,12 @@ class StdGenerator(AstGenerator):
             return (Placement.CHILD,)
         # These fields have no source representation at the given position.
         # Restrict placement before generating a child instead of deleting it.
-        force_none = child.parent_attr == "type_comment"
+        _, attr = position
+        force_none = attr == "type_comment"
         if (
             sys.version_info >= (3, 14)
             and isinstance(parent, ast.Interpolation)
-            and child.parent_attr == "format_spec"
+            and attr == "format_spec"
         ):
             # Early template parsers misread '!' in expression text when a
             # format spec follows without an explicit conversion.
@@ -604,13 +581,13 @@ class StdGenerator(AstGenerator):
                     parent.str if isinstance(parent.str, str) else unparse(parent.value)
                 )
             )
-        if isinstance(parent, ast.ExceptHandler) and child.parent_attr == "name":
+        if isinstance(parent, ast.ExceptHandler) and attr == "name":
             force_none = parent.type is None
-        elif isinstance(parent, ast.Raise) and child.parent_attr == "cause":
+        elif isinstance(parent, ast.Raise) and attr == "cause":
             force_none = parent.exc is None
-        elif isinstance(parent, ast.Constant) and child.parent_attr == "kind":
+        elif isinstance(parent, ast.Constant) and attr == "kind":
             force_none = not isinstance(parent.value, str) or (
-                child.parent.parent_signature()
+                child.parent.position
                 in (("JoinedStr", "values"), ("TemplateStr", "values"))
             )
         elif position == ("arg", "annotation"):
@@ -623,25 +600,18 @@ class StdGenerator(AstGenerator):
         if self.use(force_none):
             return (Placement.NONE,)
         if (
-            child.parent is not None
-            and isinstance(child.parent.node, ast.ExceptHandler)
-            and child.parent_attr == "name"
+            position == ("ExceptHandler", "name")
             and not _blocks.handler_name_allowed(context)
         ):
             return (Placement.NONE,)
         remaining = self._remaining_pattern_names(context)
-        if self._is_match_binding_identifier(child):
+        if position in _match_bindings:
             if remaining:
                 return (Placement.CHILD,)
             if Placement.NONE not in placements:
                 raise Invalid("A capture name is required after a nested pattern")
             return (Placement.NONE,)
-        if (
-            sys.version_info >= (3, 10)
-            and child.parent is not None
-            and isinstance(child.parent.node, ast.MatchAs)
-            and child.parent_attr == "pattern"
-        ):
+        if position == ("MatchAs", "pattern"):
             if not context.allow_irrefutable_pattern and self.use():
                 return (Placement.CHILD,)
             if remaining or self._match_or_slot_has_later_alternatives(
@@ -656,7 +626,7 @@ class StdGenerator(AstGenerator):
     def builtin_values(
         self, child: NodeRef, context: Context
     ) -> Values[GeneratedValue] | None:
-        position = child.parent_signature()
+        position = child.position
         if position == ("Constant", "kind"):
             return FiniteValues(("u",))
         if position in (
@@ -697,12 +667,10 @@ class StdGenerator(AstGenerator):
         ):
             return _pattern_values(constant, context)
         if (
-            child.parent_attr == "value"
+            position == ("Constant", "value")
             and constant is not None
-            and isinstance(constant.node, ast.Constant)
             and constant.parent is not None
-            and isinstance(constant.parent.node, JoinedStrOrTemplateStr)
-            and constant.parent_attr == "values"
+            and constant.position in (("JoinedStr", "values"), ("TemplateStr", "values"))
         ):
             text = constant.parent
             assert isinstance(text.node, JoinedStrOrTemplateStr)
@@ -739,7 +707,7 @@ class StdGenerator(AstGenerator):
         info: BuiltinNodeType,
         context: Context,
     ) -> None:
-        position = child.parent_signature()
+        position = child.position
         if position == ("Interpolation", "str") and self.use():
             # Derive expression text when unparsing, including after scope changes.
             child.place(None)
@@ -767,7 +735,7 @@ class StdGenerator(AstGenerator):
                 levels = allowed
             child.place(self.rand.choice(levels))
             return
-        if info.kind == "identifier" and self._is_match_binding_identifier(child):
+        if position in _match_bindings:
             remaining = self._remaining_pattern_names(context)
             if remaining:
                 child.place(sorted(remaining)[0])
@@ -787,10 +755,10 @@ class StdGenerator(AstGenerator):
 
         if ast_type_name != "expr":
             if context.in_pattern_value and ast_type_name in ("unaryop", "operator"):
-                return _pattern_children.get(node.parent_signature(), _no_child_types)
+                return _pattern_children.get(node.position, _no_child_types)
             return None
 
-        position = node.parent_signature()
+        position = node.position
         allowed_types = _field_child_types.get(position)
         if context.in_delete_target:
             allowed_types = (
@@ -849,7 +817,7 @@ class StdGenerator(AstGenerator):
 
         if (
             child_name == "Constant"
-            and node.parent_attr == "values"
+            and node.position in (("JoinedStr", "values"), ("TemplateStr", "values"))
             and isinstance(par.node, JoinedStrOrTemplateStr)
         ):
             if self.use(
@@ -1046,13 +1014,13 @@ class StdGenerator(AstGenerator):
         par: NodeRef,
         context: Context,
     ) -> None:
-        p_info = node.parent_signature()
+        p_info = node.position
         if not (
             p_info == ("Subscript", "slice")
             or (
                 p_info == ("Tuple", "elts")
                 and par.parent is not None
-                and par.parent_signature() == ("Subscript", "slice")
+                and par.position == ("Subscript", "slice")
             )
         ):
             raise Invalid
@@ -1063,12 +1031,12 @@ class StdGenerator(AstGenerator):
         par: NodeRef,
         context: Context,
     ) -> None:
-        p_info = node.parent_signature()
+        p_info = node.position
         # py311+: *args can have a TypeVarTuple annotation: def f(*x: *Ts)
         if (
             py311plus
             and p_info == ("arg", "annotation")
-            and par.parent_attr == "vararg"
+            and par.position == ("arguments", "vararg")
         ):
             return
         # py3.13+: TypeVarTuple default_value is a Starred expression: def f[*Ts = *int]()
@@ -1103,7 +1071,7 @@ class StdGenerator(AstGenerator):
             not py311plus
             and p_info == ("Tuple", "elts")
             and par.parent is not None
-            and par.parent_signature() == ("Subscript", "slice")
+            and par.position == ("Subscript", "slice")
         ):
             # Unpacking directly in a subscript requires Python 3.11.
             # A nested tuple, as in a[(*items,)], is still allowed.
@@ -1365,14 +1333,13 @@ class StdGenerator(AstGenerator):
                 ctx.in_store_target = position in _store_targets
 
     def context_before(self, context: Context, child: NodeRef) -> Context:
-        attr = child.parent_attr
+        position = child.position
+        kind, attr = position
         if attr == "ctx" and type(self) is StdGenerator:
             return context
 
         node = child.parent
         assert node is not None
-        kind = type(node.node).__name__
-        position = (kind, attr)
         ctx = context.copy()
         if kind in ("FunctionDef", "AsyncFunctionDef", "Lambda", "ClassDef"):
             self._definition_context(ctx, kind, attr)
@@ -1424,7 +1391,7 @@ class StdGenerator(AstGenerator):
     def context_after(
         self, context: Context, child_context: Context, child: NodeRef
     ) -> None:
-        attr = child.parent_attr
+        kind, attr = child.position
         if attr == "ctx" and child_context is context:
             return
 
@@ -1441,7 +1408,7 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid("Interpolation text does not match its expression")
         if attr in ("arg", "name", "kwd_attrs") and value is not None:
-            used_names = _identifier_names((type(parent).__name__, attr), context)
+            used_names = _identifier_names(child.position, context)
             if used_names is not None:
                 if value in used_names:
                     raise Invalid("Duplicate parameter, keyword or pattern attribute")
@@ -1456,7 +1423,7 @@ class StdGenerator(AstGenerator):
             ):
                 raise Invalid("Invalid future import position or feature")
         if value == "__debug__":
-            forbidden = (type(parent).__name__, attr) in _reserved_bindings
+            forbidden = child.position in _reserved_bindings
             if isinstance(parent, (ast.Name, ast.Attribute)) and attr in (
                 "id", "attr"
             ):
@@ -1486,7 +1453,7 @@ class StdGenerator(AstGenerator):
             self._record_await(child_context)
             if not _blocks.async_loop(context):
                 raise Invalid("Compiler block limit exceeded")
-        if attr == "keys" and type(parent).__name__ == "MatchMapping":
+        if attr == "keys" and kind == "MatchMapping":
             try:
                 key = ast.literal_eval(value)
             except (ValueError, TypeError):
@@ -1503,19 +1470,19 @@ class StdGenerator(AstGenerator):
         if not py310plus or not child_context.in_match_case_pattern:
             return
 
-        if self._is_match_binding_identifier(child):
+        if child.position in _match_bindings:
             if value is None:
                 return
             if value not in child_context.match_required_names:
                 raise Invalid(
-                    f"{type(parent).__name__}.{attr}={value!r} not in "
+                    f"{kind}.{attr}={value!r} not in "
                     f"{child_context.match_required_names!r}"
                 )
             self._add_match_used_names(child_context, (value,))
 
         if attr in ("pattern", "patterns", "kwd_patterns") and (
             (attr, child.parent_attr_index) in context.match_capture_slots
-            or type(parent).__name__ in ("MatchOr", "match_case")
+            or kind in ("MatchOr", "match_case")
         ):
             actual = self._pattern_bound_names(value)
             if actual != child_context.match_required_names:
@@ -1558,14 +1525,14 @@ class StdGenerator(AstGenerator):
         context: Context,
         generate: Callable[[Field, Context], None],
     ) -> bool:
-        attr = field.name
+        _, attr = field.position
         owner = node.node
         if (
             not self.replay_names
             and attr == "id"
             and isinstance(owner, ast.Name)
             and node.parent is not None
-            and node.parent_signature() == ("NamedExpr", "target")
+            and node.position == ("NamedExpr", "target")
             and context.in_comprehension_scope
         ):
             # Keep the partial tree printable for the template format-spec rule.
@@ -1730,19 +1697,20 @@ class StdGenerator(AstGenerator):
     def none_allowed(self, child: NodeRef) -> bool:
         if (
             sys.version_info >= (3, 10)
-            and child.parent_attr == "name"
-            and isinstance(child.parent.node, ast.MatchAs)  # type: ignore[union-attr]
-            and child.parent.node.pattern is not None  # type: ignore[union-attr]
+            and child.position == ("MatchAs", "name")
+            and child.parent is not None
+            and isinstance(child.parent.node, ast.MatchAs)
+            and child.parent.node.pattern is not None
         ):
             return False
         if (
-            child.parent_attr == "type"
+            child.position == ("ExceptHandler", "type")
             and child.parent is not None
             and isinstance(child.parent.node, ast.ExceptHandler)
         ):
             handler = child.parent
             owner = handler.parent
-            if owner is not None and handler.parent_attr == "handlers":
+            if owner is not None and handler.position[1] == "handlers":
                 if type(owner.node).__name__ == "TryStar":
                     return False
                 if isinstance(owner.node, ast.Try):

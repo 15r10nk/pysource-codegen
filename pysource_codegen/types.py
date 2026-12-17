@@ -12,7 +12,7 @@ from typing import Union
 
 @dataclass(frozen=True)
 class Field:
-    name: str
+    position: tuple[str, str]
     info: NodeType | UnionNodeType | BuiltinNodeType
     optional: bool
     repeated: bool

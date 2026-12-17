@@ -144,7 +144,7 @@ def _cleanup_costs(
     if plan is not None and plan.inline:
         ref = node
         while ref.parent is not None:
-            signature = ref.parent_signature()
+            signature = ref.position
             if signature == ("comprehension", "target"):
                 # Older compilers save nested bindings in enclosing inlined
                 # comprehensions too, including those with empty targets.
