@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Container
 from dataclasses import dataclass
 from functools import lru_cache
 import math
@@ -139,7 +140,7 @@ class PatternValues:
     """Literal categories of Python's pattern grammar, independent of AST paths."""
 
     kind: PatternKind
-    excluded: frozenset[object] = frozenset()
+    excluded: Container[object] = ()
     offset: int | float | complex = 0
     sign: int = 1
 

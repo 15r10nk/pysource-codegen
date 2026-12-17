@@ -261,11 +261,8 @@ def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
         assert isinstance(key.node, ast.BinOp)
         offset = ast.literal_eval(key.node.left)
         sign = -1 if isinstance(key.node.op, ast.Sub) else 1
-    excluded = (
-        frozenset(context.pattern_keys)
-        if key.position == ("MatchMapping", "keys")
-        else frozenset()
-    )
+    # The key is registered only after its value has been chosen and checked.
+    excluded = context.pattern_keys if key.position == ("MatchMapping", "keys") else ()
     return PatternValues(kind, excluded, offset, sign)
 
 
