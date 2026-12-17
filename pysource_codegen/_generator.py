@@ -327,7 +327,8 @@ class AstGenerator:
         node: NodeRef,
         field: Field,
         context: Context,
-        generate: Callable[[Field, Context], None],
+        depth: int,
+        attr_length: Callable[[str], int],
     ) -> bool:
         """Return True if the field will be completed later."""
         return False
@@ -391,8 +392,7 @@ class AstGenerator:
         stop: bool,
         context: Context,
     ) -> None:
-        new_result = info.ast_type.__new__(info.ast_type)
-        node.place(new_result)
+        node.place(info.ast_type.__new__(info.ast_type))
         if not info.fields:
             return
 
@@ -420,30 +420,37 @@ class AstGenerator:
 
         self.prepare_node(node, context, attr_length)
 
-        def generate_field(field: Field, context: Context) -> None:
-            _, attr_name = field.position
-            indices: range | tuple[None]
-            if field.repeated:
-                setattr(new_result, attr_name, [])
-                length = attr_length(attr_name)
-                node.field_length = length
-                indices = range(length)
-            else:
-                node.field_length = None
-                indices = (None,)
-
-            for index in indices:
-                child = NodeRef(node, field.position, index)
-                child_context = self.context_before(context, child, field)
-                if not field.optional or self.prepare_optional_child(child, child_context):
-                    self.generate_impl(child, field.info, depth, child_context)
-                else:
-                    child.place(None)
-                self.context_after(context, child_context, child)
-
         for field in info.fields:
-            if not self.defer_field(node, field, context, generate_field):
-                generate_field(field, context)
+            if not self.defer_field(node, field, context, depth, attr_length):
+                self.generate_field(node, field, context, depth, attr_length)
+
+    def generate_field(
+        self,
+        node: NodeRef,
+        field: Field,
+        context: Context,
+        depth: int,
+        attr_length: Callable[[str], int],
+    ) -> None:
+        _, attr_name = field.position
+        indices: range | tuple[None]
+        if field.repeated:
+            setattr(node.node, attr_name, [])
+            length = attr_length(attr_name)
+            node.field_length = length
+            indices = range(length)
+        else:
+            node.field_length = None
+            indices = (None,)
+
+        for index in indices:
+            child = NodeRef(node, field.position, index)
+            child_context = self.context_before(context, child, field)
+            if not field.optional or self.prepare_optional_child(child, child_context):
+                self.generate_impl(child, field.info, depth, child_context)
+            else:
+                child.place(None)
+            self.context_after(context, child_context, child)
 
     def allowed_child_types(
         self, node: NodeRef, ast_type_name: str, context: Context

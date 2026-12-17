@@ -1506,7 +1506,8 @@ class StdGenerator(AstGenerator):
         node: NodeRef,
         field: Field,
         context: Context,
-        generate: Callable[[Field, Context], None],
+        depth: int,
+        attr_length: Callable[[str], int],
     ) -> bool:
         _, attr = field.position
         owner = node.node
@@ -1533,7 +1534,7 @@ class StdGenerator(AstGenerator):
             def generate_body() -> None:
                 body_context = context.copy()
                 body_context.scope = DeferredScope(visible=enclosing.visible)
-                generate(field, body_context)
+                self.generate_field(node, field, body_context, depth, attr_length)
                 body = ast.Module(body=owner.body, type_ignores=[])
                 self._finish_scope(body, body_context, owner)
 

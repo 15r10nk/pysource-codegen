@@ -89,7 +89,7 @@ Abstract base class for generation.  Subclasses override hooks:
 | `check_child(node, child_name, context)` | Raise `Invalid` if a contextual rule forbids this child |
 | `child_allowed(node, ast_type_name, child_name, context)` | Check static and contextual restrictions for a known candidate |
 | `choose_child_type(child, info, stop, context)` | Select a concrete union member before the shared generation step |
-| `defer_field(node, field, context, generate)` | Return true for fields completed later |
+| `defer_field(node, field, context, depth, attr_length)` | Return true for fields completed later |
 | `finish_generation(tree, context)` | Complete the outer scope and drain deferred bodies |
 | `min_attr_length(type_name, attr_name)` | Minimum list length for an attribute |
 | `allowed_placements(child, context)` | Shared allowed decisions for optional fields (`Placement.CHILD` or `Placement.NONE`) |
