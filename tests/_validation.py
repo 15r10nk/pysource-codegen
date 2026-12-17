@@ -9,7 +9,6 @@ from typing import Callable
 from pysource_codegen._limits import compiler_profile
 from pysource_codegen._utils import equal_ast
 from pysource_codegen._utils import unparse
-from pysource_codegen._utils import walk_childs_first
 
 
 def _compile_python(
@@ -79,23 +78,29 @@ def _normalize_roundtrip(tree: ast.Module) -> None:
     """Normalize type ignores and template text in place."""
     tree.type_ignores = []
     if sys.version_info >= (3, 14):
-        for node in walk_childs_first(tree):
-            if isinstance(node, ast.Interpolation):
-                formatted = ast.JoinedStr(
-                    [
-                        ast.FormattedValue(
-                            value=node.value, conversion=-1, format_spec=None
-                        )
-                    ]
+        _normalize_template_text(tree)
+
+
+def _normalize_template_text(node: ast.AST) -> None:
+    # Render nested expressions only after canonicalizing their own text.
+    for child in ast.iter_child_nodes(node):
+        _normalize_template_text(child)
+    if sys.version_info >= (3, 14) and isinstance(node, ast.Interpolation):
+        formatted = ast.JoinedStr(
+            [
+                ast.FormattedValue(
+                    value=node.value, conversion=-1, format_spec=None
                 )
-                source = unparse(formatted)
-                # Early 3.14 parsers trim trailing interpolation whitespace.
-                # Derive canonical text using this interpreter's template parser.
-                template = ast.parse("t" + source[1:], mode="eval").body
-                assert isinstance(template, ast.TemplateStr)
-                interpolation = template.values[0]
-                assert isinstance(interpolation, ast.Interpolation)
-                node.str = interpolation.str
+            ]
+        )
+        source = unparse(formatted)
+        # Early 3.14 parsers trim trailing interpolation whitespace.
+        # Derive canonical text using this interpreter's template parser.
+        template = ast.parse("t" + source[1:], mode="eval").body
+        assert isinstance(template, ast.TemplateStr)
+        interpolation = template.values[0]
+        assert isinstance(interpolation, ast.Interpolation)
+        node.str = interpolation.str
 
 
 def _roundtrips(

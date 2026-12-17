@@ -13,7 +13,6 @@ __all__ = [
     "ast_dump",
     "ast_literal",
     "arguments",
-    "walk_childs_first",
     "equal_ast",
     "interpolation_text_matches",
     "unparse",
@@ -114,12 +113,6 @@ def arguments(
     if args.kwarg is not None:
         yield args.kwarg
     yield from args.posonlyargs
-
-
-def walk_childs_first(node: ast.AST) -> Iterator[ast.AST]:
-    for e in ast.iter_child_nodes(node):
-        yield from walk_childs_first(e)
-        yield e
 
 
 def equal_ast(
