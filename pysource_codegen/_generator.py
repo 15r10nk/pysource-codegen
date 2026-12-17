@@ -65,7 +65,8 @@ class DeferredScope:
     bodies: list[tuple[NodeRef, Field, Context, int]] = field(default_factory=list)
     has_declarations: bool = False
     annotated_names: set[str] = field(default_factory=set)
-    walrus_targets: set[ast.Name] = field(default_factory=set)
+    # Each deferred target belongs to one top-level statement of this body.
+    walrus_targets: dict[ast.Name, ast.AST] = field(default_factory=dict)
     visible: frozenset[str] = frozenset()
 
 

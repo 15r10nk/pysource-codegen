@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Callable, TYPE_CHECKING
 
@@ -199,13 +199,15 @@ class _WalrusTargets(CompilerOrderVisitor):
 
 
 def resolve_walrus_targets(
-    node: ast.AST,
+    roots: Iterable[ast.AST],
     pending: set[ast.Name],
     choose: Callable[[Callable[[str], bool]], str],
     *,
     allow_target_reads: bool,
 ) -> None:
-    _WalrusTargets(pending, choose, allow_target_reads=allow_target_reads).visit(node)
+    visitor = _WalrusTargets(pending, choose, allow_target_reads=allow_target_reads)
+    for root in roots:
+        visitor.visit(root)
     assert not pending, "Every pending walrus target must be resolved at scope completion"
 
 

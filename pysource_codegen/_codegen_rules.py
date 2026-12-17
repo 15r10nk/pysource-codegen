@@ -277,6 +277,21 @@ else:
     JoinedStrOrTemplateStr = (ast.JoinedStr,)
 
 
+_deferred_definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _scope_statement(node: NodeRef) -> ast.AST:
+    """Find the statement in the current module, function or class body."""
+    while node.parent is not None:
+        if node.position[1] == "body" and isinstance(
+            node.parent.node, (ast.Module, _deferred_definitions)
+        ):
+            break
+        node = node.parent
+    assert isinstance(node.node, ast.AST)
+    return node.node
+
+
 class StdGenerator(AstGenerator):
     def _planned_match_case_names(self, node: NodeRef) -> frozenset[str]:
         names = list(identifier_pool())
@@ -1262,7 +1277,7 @@ class StdGenerator(AstGenerator):
             and node.position == ("NamedExpr", "target")
             and context.in_comprehension_scope
         ):
-            context.scope.walrus_targets.add(owner)
+            context.scope.walrus_targets[owner] = _scope_statement(node)
             if self.replay_names:
                 return False
             # Keep the partial tree printable for the template format-spec rule.
@@ -1272,9 +1287,7 @@ class StdGenerator(AstGenerator):
         if attr == "names" and isinstance(owner, (ast.Global, ast.Nonlocal)):
             context.scope.has_declarations = True
             return not self.replay_names
-        if attr == "body" and isinstance(
-            owner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-        ):
+        if attr == "body" and isinstance(owner, _deferred_definitions):
             context.scope.bodies.append((node, field, context, depth))
             return True
         return False
@@ -1290,9 +1303,12 @@ class StdGenerator(AstGenerator):
     ) -> ast.AST:
         inherited = context.scope
         if inherited.walrus_targets or self.check_all_scopes:
+            # Statements are generated in body order. Keep that order and
+            # visit each affected statement once, even with multiple targets.
+            targets = inherited.walrus_targets
             resolve_walrus_targets(
-                tree,
-                set() if self.replay_names else inherited.walrus_targets,
+                (tree,) if self.check_all_scopes else dict.fromkeys(targets.values()),
+                set() if self.replay_names else set(targets),
                 self._choose_walrus_name,
                 allow_target_reads=py312plus,
             )
@@ -1315,9 +1331,7 @@ class StdGenerator(AstGenerator):
         # Nested bodies inherit the completed bindings of this scope.
         for node, field, enclosing, depth in inherited.bodies:
             definition = node.node
-            assert isinstance(
-                definition, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-            )
+            assert isinstance(definition, _deferred_definitions)
             body_context = enclosing.copy()
             body_context.scope = DeferredScope(visible=inherited.visible)
             self.generate_field(node, field, body_context, depth)
