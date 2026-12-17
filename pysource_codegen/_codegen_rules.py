@@ -356,13 +356,8 @@ class StdGenerator(AstGenerator):
         )
 
     def _annotation_suspends_function(self, context: Context) -> bool:
-        return (
-            not py314plus
-            and (py311plus or not context.in_comprehension_scope)
-            and (
-                context.in_ann_assign_annotation
-                or context.in_comprehension_in_ann_assign_annotation
-            )
+        return context.in_unevaluated_annotation and (
+            py311plus or not context.in_comprehension_scope
         )
 
     def _suspension_allowed(self, node_type: str, context: Context) -> bool:
@@ -1085,7 +1080,7 @@ class StdGenerator(AstGenerator):
     ) -> None:
         # Unevaluated local annotations can contain yield from even in
         # an async function. All other restrictions are shared with yield.
-        if context.can_await and (py314plus or not context.in_ann_assign_annotation):
+        if context.can_await and not context.in_unevaluated_annotation:
             raise Invalid
         self.check_child_Yield(node, par, context)
 
@@ -1149,11 +1144,8 @@ class StdGenerator(AstGenerator):
 
     @staticmethod
     def _definition_context(ctx: Context, kind: str, attr: str) -> None:
-        ctx.in_comprehension_in_ann_assign_annotation = False
         if kind != "ClassDef":
             ctx.in_type_alias_in_class = False
-        if kind != "AsyncFunctionDef":
-            ctx.in_async_context = False
         if attr != "body":
             return
 
@@ -1164,7 +1156,7 @@ class StdGenerator(AstGenerator):
         ctx.in_function = kind != "ClassDef"
         ctx.in_function_or_class = True
         ctx.in_class_not_function = kind == "ClassDef"
-        ctx.can_await = ctx.in_async_context = kind == "AsyncFunctionDef"
+        ctx.can_await = kind == "AsyncFunctionDef" or ctx.in_unevaluated_annotation
         ctx.in_loop = False
         ctx.in_comprehension = False
         ctx.in_comprehension_scope = False
@@ -1187,16 +1179,9 @@ class StdGenerator(AstGenerator):
             ctx.function = None
             ctx.can_await = True
             ctx.in_type_scope = False
-            ctx.in_comprehension_in_ann_assign_annotation = False
-        else:
-            if ctx.in_ann_assign_annotation:
-                ctx.in_comprehension_in_ann_assign_annotation = True
-            if not py311plus and not (
-                ctx.in_async_context or ctx.in_comprehension_in_ann_assign_annotation
-            ):
-                ctx.can_await = False
-        if not py311plus:
-            ctx.in_async_context = False
+        elif not py311plus and ctx.in_comprehension_scope:
+            # Nested eager comprehensions inherit async support from 3.11.
+            ctx.can_await = ctx.in_unevaluated_annotation
         ctx.in_comprehension_scope = True
         ctx.in_comprehension_target = False
         ctx.in_ann_assign_annotation = False
@@ -1228,17 +1213,17 @@ class StdGenerator(AstGenerator):
         generic = py312plus and _is_generic_annotation(node, position)
         if generic or position in _type_scope_fields:
             ctx.in_type_scope = True
-            ctx.in_async_context = ctx.can_await = False
+            ctx.can_await = False
         if position in _return_annotations:
             ctx.in_annotation_return_scope = True
-            ctx.in_async_context = False
             if py314plus:
                 ctx.can_await = False
         elif position == ("AnnAssign", "annotation"):
             ctx.in_ann_assign_annotation = True
             if py314plus:
-                ctx.in_async_context = ctx.can_await = False
+                ctx.can_await = False
             elif ctx.in_function:
+                ctx.in_unevaluated_annotation = True
                 ctx.can_await = True
 
         if ctx.in_class_not_function:
@@ -1297,8 +1282,6 @@ class StdGenerator(AstGenerator):
             self._comprehension_context(ctx, kind, attr)
         elif kind == "comprehension":
             self._clause_context(ctx, node, attr)
-        elif kind == "TypeAlias":
-            ctx.in_async_context = False
         elif kind in ("Try", "TryStar"):
             ctx.in_lazy_import = False
             if position == ("TryStar", "handlers"):

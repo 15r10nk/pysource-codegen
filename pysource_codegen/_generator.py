@@ -95,7 +95,6 @@ class Context:
 
     # True in positions where an Await expression can be used.
     can_await: bool = False
-    in_async_context: bool = False
     in_loop: bool = False
     # True inside FunctionDef/AsyncFunctionDef/Lambda body (reset at ClassDef body)
     in_function: bool = False
@@ -152,17 +151,9 @@ class Context:
     # (which has no enclosing function frame) → SyntaxError.
     # Cleared at function/lambda/class body boundaries (where walrus assigns locally).
     in_comprehension_in_type_scope: bool = False
-    # True inside a SetComp/ListComp/DictComp that is nested inside AnnAssign.annotation
-    # (without an intervening function/class/GeneratorExp boundary).
-    # On py314+, the annotation becomes a separate non-async code object (PEP 649),
-    # so await inside a set/list/dict comprehension inside the annotation is a SyntaxError
-    # ("asynchronous comprehension outside of an asynchronous function").
-    # GeneratorExp is excluded: (await x for x in y) creates an async generator
-    # expression, which is valid to define in any context (it is lazy/not immediately
-    # executed in the surrounding code object).
-    # NOT cleared at SetComp/ListComp/DictComp boundaries (nested comprehensions stay).
-    # Cleared at function/lambda/class/GeneratorExp boundaries.
-    in_comprehension_in_ann_assign_annotation: bool = False
+    # Before 3.14 a function-local annotation is never evaluated, including
+    # nested expressions that would otherwise require an async function.
+    in_unevaluated_annotation: bool = False
     # True inside arg.annotation, FunctionDef.returns, or AsyncFunctionDef.returns.
     # These three positions become lazily-evaluated code objects under PEP 649 (3.14+),
     # which makes := a SyntaxError there even though it is valid in ClassDef.bases etc.

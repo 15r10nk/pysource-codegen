@@ -120,7 +120,6 @@ class ComprehensionBudget:
     inner: BlockBudget
     enclosing: ComprehensionBudget | None
     inline: bool
-    can_async: bool
     class_cleanup: BlockBudget | None
     loops: list[BlockBudget] = field(default_factory=list)
 
@@ -202,7 +201,6 @@ def _prepare_scope(name: str, context: Context) -> None:
             inner,
             enclosing,
             inline,
-            name == "GeneratorExp" or context.in_async_context,
             class_cleanup,
         )
         context.blocks = inner
@@ -342,6 +340,5 @@ def async_loop(context: Context) -> bool:
 
 
 def async_allowed(context: Context) -> bool:
-    plan = context.block_comprehension
     cost = BlockCost(profile.async_comprehension.blocks, 1)
-    return plan is not None and plan.can_async and context.blocks.fits(cost)
+    return context.can_await and context.blocks.fits(cost)
