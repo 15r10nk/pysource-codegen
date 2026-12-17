@@ -142,15 +142,6 @@ def _is_generic_annotation(node: NodeRef, position: tuple[str, str]) -> bool:
     ) and bool(getattr(node.node, "type_params", ()))
 
 
-# Include the representative field for each linked group.
-_capture_list_fields = {
-    ("MatchSequence", "patterns"),
-    ("MatchMapping", "patterns"),
-    ("MatchClass", "patterns"),
-    ("MatchClass", "kwd_attrs"),
-}
-
-
 _reserved_bindings = {
     ("FunctionDef", "name"),
     ("AsyncFunctionDef", "name"),
@@ -1342,15 +1333,7 @@ class StdGenerator(AstGenerator):
             # Keep every number of trailing positional defaults equally likely.
             assert maximum is not None
             return self.rand.randint(minimum, maximum)
-        length = super().choose_list_length(node, attrs, context, minimum, maximum)
-        # Reserve a slot for captures when sampling. Replay uses the input
-        # shape because other pattern fields can provide those captures.
-        if length == 0 and (
-            (node.info.name, attrs[0]) in _capture_list_fields
-            and context.pending_captures
-        ):
-            return 1
-        return length
+        return super().choose_list_length(node, attrs, context, minimum, maximum)
 
     def attr_length_bounds(
         self, node: NodeRef, attr_name: str, context: Context
@@ -1359,6 +1342,15 @@ class StdGenerator(AstGenerator):
         kind = node.info.name
         default = 1 if attr_name in ("body", "generators") else 0
         minimum = _minimum_list_lengths.get((kind, attr_name), default)
+        if context.pending_captures:
+            # Mapping **rest can bind one name. Class patterns need a
+            # keyword slot only if there are no positional subpatterns.
+            if kind == "MatchSequence" and attr_name == "patterns":
+                minimum = 1
+            elif kind == "MatchMapping" and attr_name == "patterns":
+                minimum = int(len(context.pending_captures) > 1)
+            elif kind == "MatchClass" and attr_name == "kwd_attrs":
+                minimum = int(not node.lengths["patterns"])
         if isinstance(owner, ast.arguments) and attr_name == "defaults":
             return minimum, len(owner.posonlyargs) + len(owner.args)
         if (
