@@ -38,15 +38,15 @@ class AstChecker(StdGenerator):
         child.target = value if index is None else value[index]
         return super().context_before(context, child, field)
 
-    def _planned_match_case_names(self, node: NodeRef) -> frozenset[str]:
+    def _planned_match_case_names(self, node: NodeRef) -> set[str]:
         if sys.version_info < (3, 10) or not isinstance(node.target, ast.match_case):
             raise Invalid
         # Record the requested names once per case. The shared allocation
         # rules reject duplicates and require every OR arm to bind all names.
-        self._captures: dict[ast.AST, frozenset[str]] = {}
+        self._captures: dict[ast.AST, set[str]] = {}
         return self._collect_captures(node.target.pattern)
 
-    def _collect_captures(self, pattern: ast.AST) -> frozenset[str]:
+    def _collect_captures(self, pattern: ast.AST) -> set[str]:
         if sys.version_info < (3, 10):
             raise Invalid
         names: set[str] = set()
@@ -62,9 +62,8 @@ class AstChecker(StdGenerator):
         for child in ast.iter_child_nodes(pattern):
             if isinstance(child, ast.pattern):
                 names.update(self._collect_captures(child))
-        captures = frozenset(names)
-        self._captures[pattern] = captures
-        return captures
+        self._captures[pattern] = names
+        return names
 
     def _choose_match_names(
         self,
@@ -72,15 +71,16 @@ class AstChecker(StdGenerator):
         remaining: set[str],
         minimum: int,
         maximum: int,
-    ) -> frozenset[str]:
+    ) -> set[str]:
         value = child.target
         if value is None:
-            return frozenset()
+            return set()
         if isinstance(value, str):
-            return frozenset({value})
+            return {value}
         if not isinstance(value, ast.AST) or value not in self._captures:
             raise Invalid
-        return self._captures[value]
+        # A replayed subtree can occur in more than one alternative.
+        return self._captures[value].copy()
 
     def choose_child_type(self, child, info, stop, context):
         chosen = type(child.target).__name__

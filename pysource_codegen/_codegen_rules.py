@@ -289,10 +289,10 @@ def _scope_statement(node: NodeRef) -> ast.AST:
 
 
 class StdGenerator(AstGenerator):
-    def _planned_match_case_names(self, node: NodeRef) -> frozenset[str]:
+    def _planned_match_case_names(self, node: NodeRef) -> set[str]:
         names = list(identifier_pool())
         self.rand.shuffle(names)
-        return frozenset(names[: self.rand.randint(0, len(names))])
+        return set(names[: self.rand.randint(0, len(names))])
 
     def _annotation_suspends_function(self, context: Context) -> bool:
         return context.in_unevaluated_annotation and (
@@ -392,14 +392,14 @@ class StdGenerator(AstGenerator):
         remaining: set[str],
         minimum: int,
         maximum: int,
-    ) -> frozenset[str]:
-        """Choose a capture subset; the caller validates it for both engines."""
+    ) -> set[str]:
+        """Return a fresh set for the child to consume after shared validation."""
         count = minimum if minimum == maximum else self.rand.randint(minimum, maximum)
         if count == len(remaining):
-            return frozenset(remaining)
+            return remaining.copy()
         if count == 0:
-            return frozenset()
-        return frozenset(self.rand.sample(sorted(remaining), count))
+            return set()
+        return set(self.rand.sample(sorted(remaining), count))
 
     def _split_required_match_names(
         self, context: Context, child: NodeRef
@@ -433,7 +433,7 @@ class StdGenerator(AstGenerator):
         if not names <= remaining or not minimum <= len(names) <= maximum:
             raise Invalid("Capture allocation cannot satisfy the remaining fields")
         remaining.difference_update(names)
-        return set(names)
+        return names
 
     def allowed_placements(
         self, child: NodeRef, context: Context
@@ -957,7 +957,7 @@ class StdGenerator(AstGenerator):
             ctx.allow_irrefutable_pattern = (
                 getattr(node.node, "guard") is not None or last_case
             )
-            ctx.pending_captures = set(self._planned_match_case_names(node))
+            ctx.pending_captures = self._planned_match_case_names(node)
             ctx.in_match_case_pattern = True
         elif context.in_match_case_pattern:
             if position == ("MatchOr", "patterns"):
