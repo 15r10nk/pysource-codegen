@@ -1327,7 +1327,7 @@ class StdGenerator(AstGenerator):
         if ctx.in_ann_assign_target:
             ctx.ann_assign_has_value = getattr(node.node, "value", None) is not None
 
-        if attr != "ctx" and not elements:
+        if not elements:
             ctx.in_delete_target = position == ("Delete", "targets")
             if kind != "Starred":
                 ctx.in_store_target = position in _store_targets
@@ -1335,7 +1335,8 @@ class StdGenerator(AstGenerator):
     def context_before(self, context: Context, child: NodeRef) -> Context:
         position = child.position
         kind, attr = position
-        if attr == "ctx" and type(self) is StdGenerator:
+        # Load, Store and Del have no fields and only read the target flags.
+        if attr == "ctx":
             return context
 
         node = child.parent
@@ -1392,7 +1393,7 @@ class StdGenerator(AstGenerator):
         self, context: Context, child_context: Context, child: NodeRef
     ) -> None:
         kind, attr = child.position
-        if attr == "ctx" and child_context is context:
+        if attr == "ctx":
             return
 
         node = child.parent
