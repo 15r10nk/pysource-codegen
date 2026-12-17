@@ -867,7 +867,9 @@ class StdGenerator(AstGenerator):
     def _check_yield(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
-        if context.scope_kind != "function":
+        # Python 3.9 allows yield in postponed annotations even at module
+        # and class scope. Comprehension restrictions still apply.
+        if context.scope_kind != "function" and not context.in_unevaluated_annotation:
             raise Invalid
         if context.in_comprehension_scope:
             # SyntaxError: 'yield' inside list comprehension
