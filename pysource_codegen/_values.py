@@ -132,6 +132,22 @@ class EscapeFreeConstants:
         return True
 
 
+def is_literal_constant(value: object) -> bool:
+    """Values that parse back into a single Constant node."""
+    if type(value) is int:
+        return value >= 0
+    if type(value) is float:
+        return value >= 0 and math.copysign(1, value) > 0
+    if type(value) is complex:
+        return (
+            value.real == 0
+            and value.imag >= 0
+            and math.copysign(1, value.real) > 0
+            and math.copysign(1, value.imag) > 0
+        )
+    return value is None or value is Ellipsis or type(value) in (str, bytes, bool)
+
+
 PatternKind = Literal["real", "imaginary", "number", "literal", "key"]
 
 
@@ -167,20 +183,10 @@ class PatternValues:
         return value
 
     def _accepts_literal(self, value: object) -> bool:
-        if type(value) in (int, float) and isinstance(value, (int, float)):
-            return (
-                self.kind != "imaginary"
-                and value >= 0
-                and (value != 0 or math.copysign(1, value) > 0)
-            )
-        if type(value) is complex and isinstance(value, complex):
-            return (
-                self.kind != "real"
-                and value.real == 0
-                and value.imag >= 0
-                and math.copysign(1, value.real) > 0
-                and math.copysign(1, value.imag) > 0
-            )
+        if type(value) in (int, float):
+            return self.kind != "imaginary" and is_literal_constant(value)
+        if type(value) is complex:
+            return self.kind != "real" and is_literal_constant(value)
         if value is None or type(value) is bool:
             return self.kind == "key"
         return self.kind in ("literal", "key") and type(value) in (str, bytes)

@@ -10,6 +10,7 @@ from pysource_codegen._generator import Invalid
 from pysource_codegen._generator import NodeRef
 from pysource_codegen._generator import Placement
 from pysource_codegen._utils import equal_ast
+from pysource_codegen._values import is_literal_constant
 from pysource_codegen.types import BuiltinNodeType
 from pysource_codegen.types import Field
 
@@ -124,10 +125,11 @@ class AstChecker(StdGenerator):
         target_value = child.target
         # Optional None values are handled by choose_placement before replay.
         # A constant may itself be None; the other builtin kinds require values.
-        if (
-            info.kind in ("identifier", "string")
-            and not isinstance(target_value, str)
-        ) or (info.kind == "int" and not isinstance(target_value, int)):
+        if info.kind in ("identifier", "string") and not isinstance(target_value, str):
+            raise Invalid
+        if info.kind == "int" and not isinstance(target_value, int):
+            raise Invalid
+        if info.kind == "constant" and not is_literal_constant(target_value):
             raise Invalid
         values = self.builtin_values(child, context)
         if values is not None and not values.accepts(target_value):
