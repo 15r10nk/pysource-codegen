@@ -195,22 +195,12 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
 
     if sys.version_info < (3, 13):
 
-        try_attrs = ("body", "orelse", "handlers", "finalbody")
-
-        def visit_Try(self, node: ast.Try) -> ast.AST | list[ast.AST] | None:
-            # work around for https://github.com/python/cpython/issues/111123
-            self.visit_try_fields(node)
+        def visit_Try(self, node: ast.AST) -> ast.AST:
+            # CPython visited else before handlers until 3.13 (gh-111123).
+            for attr in ("body", "orelse", "handlers", "finalbody"):
+                statements = getattr(node, attr)
+                for index, statement in enumerate(statements):
+                    statements[index] = self.visit(statement)
             return node
 
-        def visit_try_fields(self, node: ast.AST) -> None:
-            for attr in self.try_attrs:
-                statements = getattr(node, attr)
-                statements[:] = [self.visit(stmt) for stmt in statements]
-
-        if sys.version_info >= (3, 11):
-
-            def visit_TryStar(
-                self, node: ast.TryStar
-            ) -> ast.AST | list[ast.AST] | None:
-                self.visit_try_fields(node)
-                return node
+        visit_TryStar = visit_Try
