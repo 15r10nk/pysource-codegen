@@ -169,17 +169,6 @@ class NodeRef:
         self.parent_attr_index = parent_attr_index
         self.node: GeneratedValue = None
 
-    def place(self, value: GeneratedValue) -> None:
-        """Store a value at this reference before generating its children."""
-        if self.parent is not None:
-            owner = self.parent.node
-            _, attr = self.position
-            if self.parent_attr_index is None:
-                setattr(owner, attr, value)
-            else:
-                getattr(owner, attr).append(value)
-        self.node = value
-
     def depth(self):
         n = self
         i = 0
@@ -366,8 +355,10 @@ class AstGenerator:
     ) -> None:
         _, attr_name = field.position
         indices: range | tuple[None]
+        values: list[GeneratedValue] | None = None
         if field.repeated:
-            setattr(node.node, attr_name, [])
+            values = []
+            setattr(node.node, attr_name, values)
             indices = range(self.attr_length(node, attr_name, context))
         else:
             indices = (None,)
@@ -377,8 +368,12 @@ class AstGenerator:
             child_context = self.context_before(context, child, field)
             if not field.optional or self.prepare_optional_child(child, child_context):
                 self.generate_impl(child, field.info, depth, child_context)
+            # Rules see earlier siblings while choosing the child. A skipped
+            # optional field keeps the initial None from NodeRef.
+            if values is None:
+                setattr(node.node, attr_name, child.node)
             else:
-                child.place(None)
+                values.append(child.node)
             self.context_after(context, child_context, child)
 
     def allowed_child_types(
@@ -442,7 +437,7 @@ class AstGenerator:
     ) -> None:
         self.nodes += 1
         if isinstance(info, BuiltinNodeType):
-            node.place(self.choose_builtin(node, info, context))
+            node.node = self.choose_builtin(node, info, context)
             return
 
         depth += 1
@@ -455,7 +450,7 @@ class AstGenerator:
             depth += 1
             stop = depth > self.depth_limit or self.nodes > self.node_limit
 
-        node.place(info.ast_type.__new__(info.ast_type))
+        node.node = info.ast_type.__new__(info.ast_type)
         if not info.fields:
             return
 
