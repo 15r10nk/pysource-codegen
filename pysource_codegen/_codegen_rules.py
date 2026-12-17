@@ -1378,20 +1378,17 @@ class StdGenerator(AstGenerator):
     ) -> ast.AST:
         inherited = context.scope
         if inherited.walrus_targets:
-            resolve_walrus_targets(inherited, self._choose_walrus_name, replaying=self.replaying)
+            resolve_walrus_targets(
+                inherited, self._choose_walrus_name, replaying=self.replaying
+            )
         if sys.version_info >= (3, 14):
             # A nested lambda may contain a deferred walrus target.
             for interpolation in inherited.annotation_text:
                 interpolation.str = f"({unparse(interpolation.value)})"
-        if not (
-            inherited.has_declarations or inherited.bodies
-            or (isinstance(owner, ast.ClassDef) and getattr(owner, "type_params", ()))
-        ):
-            return tree
 
         # Only functions contribute local names to their nested bodies.
-        if inherited.has_declarations or isinstance(
-            owner, (ast.FunctionDef, ast.AsyncFunctionDef)
+        if inherited.has_declarations or (
+            inherited.bodies and isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef))
         ):
             tree = self._resolve_declarations(tree, context, owner)
 
