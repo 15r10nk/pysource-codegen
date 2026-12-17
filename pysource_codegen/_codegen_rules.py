@@ -13,6 +13,7 @@ from . import _blocks
 from .ast_info import comprehensions, deferred_definitions
 from ._declarations import ScopeDeclarations
 from ._values import available_identifiers
+from ._values import encodable_as_utf8
 from ._values import identifier_pool
 from ._values import sample_constant
 from ._values import StringValues
@@ -1385,6 +1386,13 @@ class StdGenerator(AstGenerator):
         context: Context,
         owner: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | None = None,
     ) -> ast.AST:
+        # Each completed body is wrapped in a Module. Since 3.13 CPython
+        # converts its leading docstring to UTF-8 when cleaning indentation.
+        if py313plus and isinstance(tree, ast.Module):
+            docstring = ast.get_docstring(tree, clean=False)
+            if docstring and not encodable_as_utf8(docstring):
+                raise Invalid("Docstring cannot be encoded as UTF-8")
+
         inherited = context.scope
         if inherited.walrus_targets:
             resolve_walrus_targets(
