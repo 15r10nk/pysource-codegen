@@ -107,9 +107,9 @@ dispatching to the concrete node or builtin value. A union and its selected
 type each consume a step of the growth budget. The default selector filters static restrictions, then draws candidates without
 replacement until one passes `check_child`. Sampling weights live in
 `_child_weights`. Rejecting a type removes all its entries from the draw.
-At the growth limit, preferred terminal types are checked first. Probe
-generators set `inspect_all_alternatives = True` to retain the complete
-alternative search.
+At the growth limit, preferred terminal types are checked first. The valid-source probe
+overrides `choose_child_type` to visit every alternative and sets
+`check_all_scopes` to validate even scopes without pending names.
 
 Generation then dispatches to:
 - `generate_NodeType` — instantiate the node, then recursively generate each field.

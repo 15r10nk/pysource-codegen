@@ -283,8 +283,6 @@ def _weighted_options(options: tuple[str, ...]) -> tuple[str, ...]:
 
 
 class AstGenerator:
-    # Probes need the full candidate list, including forbidden alternatives.
-    inspect_all_alternatives = False
     terminal_preferences = (
         "Name", "MatchValue", "MatchSingleton", "Constant", "MatchAs", "Pass"
     )
@@ -509,31 +507,16 @@ class AstGenerator:
     ) -> str:
         """Draw without replacement until a candidate passes the rules."""
         options = info.options
-        if self.inspect_all_alternatives:
-            # Visit every restriction before offering rejected types to use().
-            valid = []
-            rejected = []
-            for name in options:
-                if self.child_allowed(child, ast_type_name, name, context):
-                    valid.append(name)
-                else:
-                    rejected.append(name)
-            for name in rejected:
-                if not self.use():
-                    return name
-            if valid:
-                return self._draw_child_type(valid, stop)
-        else:
-            allowed = self.allowed_child_types(child, ast_type_name, context)
-            if allowed is not None:
-                options = [name for name in options if name in allowed]
-            while options:
-                name = self._draw_child_type(options, stop)
-                try:
-                    self.check_child(child, name, context)
-                    return name
-                except Invalid:
-                    options = [other for other in options if other != name]
+        allowed = self.allowed_child_types(child, ast_type_name, context)
+        if allowed is not None:
+            options = [name for name in options if name in allowed]
+        while options:
+            name = self._draw_child_type(options, stop)
+            try:
+                self.check_child(child, name, context)
+                return name
+            except Invalid:
+                options = [other for other in options if other != name]
 
         raise Invalid(f"No allowed alternatives for {ast_type_name}")
 

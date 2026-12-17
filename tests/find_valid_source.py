@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
-from typing import Any
 
 from pysource_codegen._codegen import generate_ast
 from pysource_codegen._codegen import is_valid_ast
 from pysource_codegen._codegen import unparse
 from pysource_codegen._codegen_rules import StdGenerator
+from pysource_codegen._generator import Context
 from pysource_codegen._generator import Invalid
+from pysource_codegen._generator import NodeRef
+from pysource_codegen.types import UnionNodeType
 from pysource_minimize import minimize
 
 from ._validation import is_valid_python
@@ -37,25 +39,48 @@ def probe_valid_source(seed: int) -> str | None:
     ignore_index: int = 0
     ignored_something: bool = True
 
+    class TestGenerator(StdGenerator):
+        check_all_scopes = True
+
+        def use(self, condition: bool = True) -> bool:
+            nonlocal current_index
+            nonlocal ignored_something
+
+            if not condition:
+                return False
+            ignore = current_index == ignore_index
+            current_index += 1
+            if ignore:
+                ignored_something = True
+            return not ignore
+
+        def choose_child_type(
+            self,
+            child: NodeRef,
+            info: UnionNodeType,
+            ast_type_name: str,
+            stop: bool,
+            context: Context,
+        ) -> str:
+            # Visit every restriction before offering rejected types to use().
+            valid = []
+            rejected = []
+            for name in info.options:
+                if self.child_allowed(child, ast_type_name, name, context):
+                    valid.append(name)
+                else:
+                    rejected.append(name)
+            for name in rejected:
+                if not self.use():
+                    return name
+            if not valid:
+                raise Invalid(f"No allowed alternatives for {ast_type_name}")
+            return self._draw_child_type(valid, stop)
+
     while ignored_something:
         ignored_something = False
 
         current_index: int = 0
-
-        class TestGenerator(StdGenerator):
-            inspect_all_alternatives = True
-
-            def use(self: Any, condition: bool = True) -> bool:
-                nonlocal current_index
-                nonlocal ignored_something
-
-                if not condition:
-                    return False
-                ignore = current_index == ignore_index
-                current_index += 1
-                if ignore:
-                    ignored_something = True
-                return not ignore
 
         try:
             tree = generate_ast(
