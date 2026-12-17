@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from dataclasses import field
 from enum import auto
 from enum import Enum
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from math import log1p
 from typing import Callable
 from typing import Literal
@@ -257,14 +257,14 @@ class AstGenerator:
         node_limit: int = 10000000,
         depth_limit: int = 8,
     ) -> None:
-        self._rand = random.Random(seed)
+        self._seed = bytes(seed) if isinstance(seed, bytearray) else seed
         self.nodes = 0
         self.node_limit = node_limit
         self.depth_limit = depth_limit
 
-    @property
-    def rand(self):
-        return self._rand
+    @cached_property
+    def rand(self) -> random.Random:
+        return random.Random(self._seed)
 
     def check_child(
         self, node: NodeRef, child_name: str, context: Context
