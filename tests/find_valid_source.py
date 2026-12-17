@@ -67,6 +67,8 @@ def probe_valid_source(seed: int) -> str | None:
                     return name
             return self._draw_child_type(info, frozenset(valid), stop)
 
+    # Different disabled decisions can produce the same source.
+    checked: set[str] = set()
     while ignored_something:
         ignored_something = False
 
@@ -88,6 +90,9 @@ def probe_valid_source(seed: int) -> str | None:
         except Exception:
             continue
 
+        if code in checked:
+            continue
+        checked.add(code)
         if source_bug_found(code):
             return code
 
