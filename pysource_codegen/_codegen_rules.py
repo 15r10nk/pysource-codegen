@@ -131,10 +131,9 @@ def _future_import_allowed(node: NodeRef) -> bool:
     return all(alias.name in __future__.all_feature_names for alias in node.node.names)
 
 
-def _import_level_allowed(node: ast.ImportFrom, value: GeneratedValue) -> bool:
-    # A missing module requires at least one leading dot. Levels have no
-    # upper bound; the random generator only samples a small subset.
-    return isinstance(value, int) and value >= (1 if node.module is None else 0)
+def _minimum_import_level(node: ast.ImportFrom) -> int:
+    # A missing module requires at least one leading dot.
+    return 1 if node.module is None else 0
 
 
 def _separate_annotation_scope(context: Context) -> bool:
@@ -610,13 +609,10 @@ class StdGenerator(AstGenerator):
             assert child.parent is not None
             node = child.parent.node
             assert isinstance(node, ast.ImportFrom)
-            levels = tuple(range(6))
-            allowed = tuple(
-                value for value in levels if _import_level_allowed(node, value)
-            )
-            if self.use(len(allowed) != len(levels)):
-                levels = allowed
-            child.place(self.rand.choice(levels))
+            minimum = _minimum_import_level(node)
+            if minimum and not self.use():
+                minimum = 0
+            child.place(self.rand.randint(minimum, 5))
             return
         if position in _match_bindings:
             remaining = context.pending_captures
@@ -1168,7 +1164,7 @@ class StdGenerator(AstGenerator):
         if py313plus and attr == "type_params" and value.default_value is not None:
             context.type_parameters.default_seen = True
         if attr == "level" and isinstance(parent, ast.ImportFrom):
-            if not _import_level_allowed(parent, value):
+            if not isinstance(value, int) or value < _minimum_import_level(parent):
                 raise Invalid("Invalid relative import level")
             if self.use(
                 _is_future_import(parent) and not _future_import_allowed(node)
