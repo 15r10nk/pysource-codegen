@@ -118,6 +118,9 @@ class ComprehensionBudget:
     class_cleanup: BlockBudget | None
     # Earlier loops are reachable through the block parent chain.
     last_loop: BlockBudget | None = None
+    # Before Python 3.11 only a direct await or async for makes this scope async.
+    is_async: bool = False
+    needs_async: bool = False
 
 
 def _cleanup(name: str, context: Context, *, apply: bool) -> bool:

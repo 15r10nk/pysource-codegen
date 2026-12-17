@@ -20,6 +20,7 @@ from ._values import FiniteValues
 from ._values import PatternKind
 from ._values import PatternValues
 from ._values import Values
+from ._scopes import COMPREHENSIONS
 from ._scopes import annotation_scope
 from ._scopes import resolve_walrus_targets
 from ._limits import compiler_profile
@@ -332,6 +333,8 @@ class StdGenerator(AstGenerator):
             context.function.has_yield = True
 
     def _record_await(self, context: Context) -> None:
+        if not py311plus and context.block_comprehension is not None:
+            context.block_comprehension.is_async = True
         state = context.function
         if state is not None and not state.is_async and self._annotation_suspends_function(context):
             state.has_annotation_await = True
@@ -1018,8 +1021,7 @@ class StdGenerator(AstGenerator):
         if kind != "Lambda":
             ctx.in_lazy_import = False
 
-    @staticmethod
-    def _enter_comprehension_scope(ctx: Context, generator: bool) -> None:
+    def _enter_comprehension_scope(self, ctx: Context, generator: bool) -> None:
         # Results, targets, filters and later iterables share the same scope.
         # Only the first iterable belongs to the enclosing scope.
         if generator:
@@ -1028,8 +1030,11 @@ class StdGenerator(AstGenerator):
         if generator or ctx.in_unevaluated_annotation:
             ctx.can_await = True
         elif not py311plus and ctx.in_comprehension_scope:
-            # Nested eager comprehensions inherit async support from 3.11.
-            ctx.can_await = False
+            # Generation needs an existing suspension. Replay can encounter
+            # one later, so check the enclosing scope again on completion.
+            plan = ctx.block_comprehension
+            assert plan is not None and plan.enclosing is not None
+            ctx.can_await = self.replay_names or plan.enclosing.is_async
         ctx.in_comprehension_scope = True
         ctx.in_comprehension_target = False
         ctx.in_restricted_annotation = False
@@ -1166,6 +1171,17 @@ class StdGenerator(AstGenerator):
         assert node is not None
         parent = node.node
         value: Any = child.node
+        if not py311plus and isinstance(value, COMPREHENSIONS):
+            plan = child_context.block_comprehension
+            assert plan is not None
+            if plan.needs_async and not plan.is_async:
+                raise Invalid("Async comprehension in a synchronous comprehension")
+            if (
+                plan.is_async and plan.enclosing is not None
+                and not isinstance(value, ast.GeneratorExp)
+                and not child_context.in_unevaluated_annotation
+            ):
+                plan.enclosing.needs_async = True
         if (
             attr == "format_spec"
             and sys.version_info >= (3, 14)
