@@ -369,7 +369,7 @@ class StdGenerator(AstGenerator):
         state = context.function
         if state is None or not state.has_value_return:
             return True
-        if node_type in ("Yield", "YieldFrom"):
+        if node_type == "Yield":
             return not self.use(state.is_async or state.has_annotation_await)
         return not self.use(
             not state.is_async and state.has_yield
@@ -1083,33 +1083,11 @@ class StdGenerator(AstGenerator):
         par: NodeRef,
         context: Context,
     ) -> None:
-        if not context.in_function:
+        # Unevaluated local annotations can contain yield from even in
+        # an async function. All other restrictions are shared with yield.
+        if context.can_await and (py314plus or not context.in_ann_assign_annotation):
             raise Invalid
-        if context.can_await:
-            # yield from is a SyntaxError in async functions, EXCEPT inside
-            # AnnAssign.annotation on <3.14 where annotations are evaluated in
-            # the function's own scope.  (arg.annotation / returns are evaluated
-            # in the enclosing scope, so yield from is invalid there even when
-            # the enclosing scope is async — handled by in_annotation_return_scope
-            # which prevents in_function from being True for those positions.)
-            if not (not py314plus and context.in_ann_assign_annotation):
-                raise Invalid
-        if context.in_comprehension_scope:
-            # SyntaxError: 'yield' inside list comprehension
-            raise Invalid
-        if py312plus and context.in_type_scope:
-            # SyntaxError in type scopes (TypeAlias.value, TypeVar.bound, type-param
-            # default_value): no generator function frame exists for yield from.
-            raise Invalid
-        if (py314plus or context.future_annotations) and (
-            context.in_annotation_return_scope or context.in_ann_assign_annotation
-        ):
-            # Lazy (3.14+) and postponed annotations forbid yield from directly
-            # in arg.annotation / returns / AnnAssign.annotation.
-            # ClassDef.bases/keywords are still eagerly evaluated, so yield from is allowed.
-            raise Invalid
-        if not self._suspension_allowed("YieldFrom", context):
-            raise Invalid("Async generators cannot return a value")
+        self.check_child_Yield(node, par, context)
 
     def _prepare_pattern_child(
         self,
