@@ -1269,6 +1269,8 @@ class StdGenerator(AstGenerator):
             return
 
         if child.position in _match_bindings:
+            if value == "_":
+                raise Invalid("The wildcard cannot bind a capture name")
             expected = set() if value is None else {value}
             if child_context.pending_captures != expected:
                 raise Invalid("Binding does not match the assigned capture")
