@@ -28,7 +28,6 @@ from ._utils import arguments
 from ._utils import interpolation_text_matches
 from ._utils import unparse
 from .types import BuiltinNodeType
-from .types import UnionNodeType
 from pysource_codegen._generator import AstGenerator
 from pysource_codegen._generator import Context
 from pysource_codegen._generator import DeferredScope
@@ -542,7 +541,7 @@ class StdGenerator(AstGenerator):
             return (Placement.NONE,)
         if (
             _is_format_spec(child)
-            and self.child_probability(child, "expr", "JoinedStr", context) == 0
+            and not self.child_allowed(child, "expr", "JoinedStr", context)
             and self.use()
         ):
             return (Placement.NONE,)
@@ -750,35 +749,6 @@ class StdGenerator(AstGenerator):
             raise Invalid
         super().generate_BuiltinNodeType(child, info, context)
 
-    def choose_child_type(
-        self,
-        child: NodeRef,
-        info: UnionNodeType,
-        ast_type_name: str,
-        stop: bool,
-        context: Context,
-    ) -> str:
-        if ast_type_name == "expr_context" and not self.inspect_all_alternatives:
-            allowed_types = self.allowed_child_types(child, ast_type_name, context)
-            if allowed_types is not None and len(allowed_types) == 1:
-                (chosen,) = allowed_types
-                if chosen in info.options:
-                    return chosen
-        elif (
-            ast_type_name == "expr"
-            and not stop
-            and type(self) is StdGenerator
-            and self.allowed_child_types(child, ast_type_name, context) is None
-        ):
-            # Standard expression candidates have equal weights. A bounded
-            # rejection sampler usually finds one without checking every type.
-            for _ in range(3):
-                chosen = self.rand.choice(info.options)
-                if self.probability(child, chosen, context) > 0:
-                    return chosen
-
-        return super().choose_child_type(child, info, ast_type_name, stop, context)
-
     def allowed_child_types(
         self, node: NodeRef, ast_type_name: str, context: Context
     ) -> frozenset[str] | None:
@@ -823,9 +793,9 @@ class StdGenerator(AstGenerator):
             )
         return allowed_types
 
-    def probability_try(
+    def check_child(
         self, node: NodeRef, child_name: str, context: Context
-    ) -> float:
+    ) -> None:
         par = node.parent
         assert par is not None
 
@@ -844,11 +814,6 @@ class StdGenerator(AstGenerator):
             )
         ):
             raise Invalid("Cannot use this expression in a class annotation scope")
-
-        if child_name == "Expr":
-            # Prefer expression statements. Members of the expr union all have
-            # weight 1, so their selector can use uniform rejection sampling.
-            return 30
 
         child_method = self._child_dispatch.get(child_name)
         if child_method is not None:
@@ -874,9 +839,7 @@ class StdGenerator(AstGenerator):
                 # Leave an expression slot before the mandatory trailing text.
                 raise Invalid("A format-spec text tail needs a preceding expression")
 
-        return 1
-
-    def probability_try_AsyncFor(
+    def check_child_AsyncFor(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -885,7 +848,7 @@ class StdGenerator(AstGenerator):
         if not context.can_await:
             raise Invalid
 
-    def probability_try_AsyncWith(
+    def check_child_AsyncWith(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -894,7 +857,7 @@ class StdGenerator(AstGenerator):
         if not context.can_await:
             raise Invalid
 
-    def probability_try_Await(
+    def check_child_Await(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -909,7 +872,7 @@ class StdGenerator(AstGenerator):
         if not self._suspension_allowed("Await", context):
             raise Invalid("Async generators cannot return a value")
 
-    def probability_try_FormattedValue(
+    def check_child_FormattedValue(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -929,7 +892,7 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid("This parser requires a trailing format-spec text part")
 
-    def probability_try_Interpolation(
+    def check_child_Interpolation(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -938,7 +901,7 @@ class StdGenerator(AstGenerator):
         if sys.version_info >= (3, 14) and type(par.node) is not ast.TemplateStr:
             raise Invalid
 
-    def probability_try_JoinedStr(
+    def check_child_JoinedStr(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -947,7 +910,7 @@ class StdGenerator(AstGenerator):
         if context.fstring_value_depth > f_string_expr_limit:
             raise Invalid
 
-    def probability_try_MatchStar(
+    def check_child_MatchStar(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -963,7 +926,7 @@ class StdGenerator(AstGenerator):
         if len(self._remaining_pattern_names(context)) > 1:
             raise Invalid
 
-    def probability_try_MatchSingleton(
+    def check_child_MatchSingleton(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -972,7 +935,7 @@ class StdGenerator(AstGenerator):
         if self._remaining_pattern_names(context):
             raise Invalid
 
-    def probability_try_MatchValue(
+    def check_child_MatchValue(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -981,7 +944,7 @@ class StdGenerator(AstGenerator):
         if self._remaining_pattern_names(context):
             raise Invalid
 
-    def probability_try_MatchAs(
+    def check_child_MatchAs(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -999,7 +962,7 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid
 
-    def probability_try_NamedExpr(
+    def check_child_NamedExpr(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -1028,7 +991,7 @@ class StdGenerator(AstGenerator):
             # ClassDef.bases/keywords are still eager, so walrus is allowed there.
             raise Invalid
 
-    def probability_try_Nonlocal(
+    def check_child_Nonlocal(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -1037,7 +1000,7 @@ class StdGenerator(AstGenerator):
         if not context.in_function_or_class or self.use(not context.scope.visible):
             raise Invalid
 
-    def probability_try_Return(
+    def check_child_Return(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -1049,7 +1012,7 @@ class StdGenerator(AstGenerator):
             # SyntaxError: 'break', 'continue' and 'return' cannot appear in an except* block
             raise Invalid
 
-    def probability_try_Slice(
+    def check_child_Slice(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -1066,7 +1029,7 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid
 
-    def probability_try_Starred(
+    def check_child_Starred(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -1125,7 +1088,7 @@ class StdGenerator(AstGenerator):
             # On py311+ `a[*x,] = y` is valid but `a[*x,]: T` is not.
             raise Invalid
 
-    def probability_try_Yield(
+    def check_child_Yield(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -1150,7 +1113,7 @@ class StdGenerator(AstGenerator):
         if not self._suspension_allowed("Yield", context):
             raise Invalid("Async generators cannot return a value")
 
-    def probability_try_YieldFrom(
+    def check_child_YieldFrom(
         self,
         node: NodeRef,
         par: NodeRef,
@@ -1848,7 +1811,7 @@ class StdGenerator(AstGenerator):
 
 
 StdGenerator._child_dispatch = {
-    name[len("probability_try_") :]: func
+    name[len("check_child_") :]: func
     for name, func in vars(StdGenerator).items()
-    if name.startswith("probability_try_")
+    if name.startswith("check_child_")
 }

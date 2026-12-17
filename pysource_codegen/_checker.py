@@ -48,7 +48,7 @@ class AstChecker(StdGenerator):
         # Validate the known choice using the same grammar and rules as generation.
         if (
             chosen not in info.options
-            or self.child_probability(child, ast_type_name, chosen, context) <= 0
+            or not self.child_allowed(child, ast_type_name, chosen, context)
         ):
             raise _InvalidTree()
 

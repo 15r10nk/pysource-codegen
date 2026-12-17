@@ -89,8 +89,8 @@ Abstract base class for generation.  Subclasses override hooks:
 
 | Method | Purpose |
 |--------|---------|
-| `probability_try(node, parents, child_name)` | Return weight for `child_name` at this position, or `raise Invalid` to forbid it |
-| `probability(node, parents, child_name)` | Wraps `probability_try`, converts `Invalid` → 0 |
+| `check_child(node, child_name, context)` | Raise `Invalid` if a contextual rule forbids this child |
+| `child_allowed(node, ast_type_name, child_name, context)` | Check static and contextual restrictions for a known candidate |
 | `choose_child_type(child, info, ast_type_name, stop, context)` | Select a concrete union member before the shared generation step |
 | `generate_field(node, attr, context, generate)` | Decide when to generate a field |
 | `finish_generation(tree, context)` | Complete the outer scope and drain deferred bodies |
@@ -107,8 +107,9 @@ Abstract base class for generation.  Subclasses override hooks:
 
 For unions, `generate_impl` resolves the type through `choose_child_type` before
 dispatching to the concrete node or builtin value. A union and its selected
-type each consume a step of the growth budget. The default selector uses
-weighted random choice (`rand.choices`) when multiple candidates are allowed.
+type each consume a step of the growth budget. The default selector filters static restrictions, then draws candidates without
+replacement until one passes `check_child`. Sampling weights live in
+`_child_weights`. Rejecting a type removes all its entries from the draw.
 At the growth limit, preferred terminal types are checked first. Probe
 generators set `inspect_all_alternatives = True` to retain the complete
 alternative search.
@@ -160,7 +161,7 @@ occurred. Subsequent type parameters must then generate a default too; the check
 validates the same `allowed_placements` rule. Nested generic declarations reset
 this state rather than inheriting their parent's names or default ordering.
 
-For unpacking targets, `probability_try_Starred` checks the already placed direct
+For unpacking targets, `check_child_Starred` checks the already placed direct
 elements of the current list/tuple. A second starred target is forbidden without
 deleting any elements. Nested sequences are independent; expression unpacking
 can still contain multiple starred elements. The checker uses the same rule
@@ -210,8 +211,8 @@ import fields and restricted through `builtin_values`.
 ### `StdGenerator`  (`_codegen_rules.py`)
 
 The production subclass.  Contains all the rules that make the generated code compilable:
-- `probability_try` — encodes ~500 lines of AST grammar constraints (scope, f-strings, delete targets, comprehension restrictions, match statements, …).
-- `allowed_placements`, `builtin_values`, `probability_try` — select and check
+- `check_child` — encodes ~500 lines of AST grammar constraints (scope, f-strings, delete targets, comprehension restrictions, match statements, …).
+- `allowed_placements`, `builtin_values`, `check_child` — select and check
   local field constraints, including expression contexts and conversion flags.
 - `_finish_scope` — resolves pending walrus names and declarations, then drains
   deferred bodies.
@@ -221,7 +222,7 @@ The production subclass.  Contains all the rules that make the generated code co
 
 A deterministic checker built on top of `StdGenerator`.  Given an existing `tree`, it "generates" by always choosing the same node as the target tree, then checks that the result equals the target.  This verifies that the tree satisfies all `StdGenerator` rules without randomness:
 
-- `probability` returns 1 for the matching type, 0 for everything else.  If the match type has probability 0 according to `StdGenerator`, raises `_InvalidTree`.
+- `choose_child_type` checks the target type against the union and `child_allowed`, raising `_InvalidTree` if either check fails.
 - `choose_list_length` reads lengths directly from the target tree. Replay uses the shared length for linked fields and the final comparison checks that all target fields match it.
 - `_should_place_none` checks whether the target field is actually `None` and validates that decision against the shared `allowed_placements` rules.
 - `_choose_match_names` reads capture allocations from the target; the inherited `_split_required_match_names` validates them using the same bounds as random generation.
@@ -289,10 +290,10 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 
 ## Adding / Changing Rules
 
-1. **Grammar constraints** go in `StdGenerator.probability_try` (`_codegen_rules.py`).  `raise Invalid` forbids a child; returning a positive float allows it.  The `inside()` helper checks the ancestor chain.
+1. **Grammar constraints** go in `StdGenerator.check_child` (`_codegen_rules.py`). Raise `Invalid` to forbid a child. Returning normally allows it.
 
 2. **Local field constraints** use `allowed_placements`, `builtin_values`, or
-   `probability_try`: generation selects permitted values and the checker checks
+   `check_child`: generation selects permitted values and the checker checks
    those same rules. Use `context_after` to validate completed fields and update
    shared state.
 

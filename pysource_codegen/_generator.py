@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from dataclasses import field
 from enum import auto
 from enum import Enum
+from functools import lru_cache
 from functools import partial
 from math import log1p
 from typing import Callable
@@ -270,6 +271,17 @@ class NodeRef:
         return result
 
 
+_child_weights = {"Expr": 30}
+
+
+@lru_cache
+def _weighted_options(options: tuple[str, ...]) -> tuple[str, ...]:
+    """Give each alternative one entry per unit of sampling weight."""
+    return tuple(
+        name for name in options for _ in range(_child_weights.get(name, 1))
+    )
+
+
 class AstGenerator:
     # Probes need the full candidate list, including forbidden alternatives.
     inspect_all_alternatives = False
@@ -295,16 +307,11 @@ class AstGenerator:
     def cnd(self) -> bool:
         return self.rand.choice([True, False])
 
-    # --- helper stubs so static type checkers know these exist ---
-    def probability_try(
-        self, parent: NodeRef, child_name: str, context: Context
-    ) -> float:
-        """Return probability for child_name given parents or raise Invalid.
-
-        Real implementations live elsewhere; default raises Invalid to signal
-        an undefined decision point.
-        """
-        raise Invalid
+    def check_child(
+        self, node: NodeRef, child_name: str, context: Context
+    ) -> None:
+        """Raise Invalid if this alternative violates a contextual rule."""
+        raise NotImplementedError
 
     def same_length(self) -> dict[str, tuple[str, ...]]:
         return {}
@@ -324,13 +331,6 @@ class AstGenerator:
 
     def use(self, condition: bool = True) -> bool:
         return True
-
-    def probability(self, node: NodeRef, child_name: str, context: Context) -> float:
-        """Check individual rules after the static child types have been applied."""
-        try:
-            return self.probability_try(node, child_name, context)
-        except Invalid:
-            return 0
 
     def context_before(self, context: Context, child: NodeRef) -> Context:
         return context
@@ -493,14 +493,26 @@ class AstGenerator:
         """Return the static constraints on a union, or None for no restriction."""
         return None
 
-    def child_probability(
+    def child_allowed(
         self, node: NodeRef, ast_type_name: str, child_name: str, context: Context
-    ) -> float:
-        """Check static and individual rules for a single union alternative."""
-        allowed_types = self.allowed_child_types(node, ast_type_name, context)
-        if allowed_types is not None and child_name not in allowed_types:
-            return 0
-        return self.probability(node, child_name, context)
+    ) -> bool:
+        allowed = self.allowed_child_types(node, ast_type_name, context)
+        if allowed is not None and child_name not in allowed:
+            return False
+        try:
+            self.check_child(node, child_name, context)
+        except Invalid:
+            return False
+        return True
+
+    def _draw_child_type(self, options: list[str], stop: bool) -> str:
+        if len(options) == 1:
+            return options[0]
+        if stop:
+            for name in self.terminal_preferences:
+                if name in options:
+                    return name
+        return self.rand.choice(_weighted_options(tuple(options)))
 
     def choose_child_type(
         self,
@@ -510,47 +522,35 @@ class AstGenerator:
         stop: bool,
         context: Context,
     ) -> str:
-        """Select a concrete type for this union field."""
-        allowed_types = self.allowed_child_types(child, ast_type_name, context)
-        inspect_all = self.inspect_all_alternatives
-        if stop and not inspect_all:
-            for final in self.terminal_preferences:
-                if (
-                    final in info.options
-                    and (allowed_types is None or final in allowed_types)
-                    and self.probability(child, final, context) > 0
-                ):
-                    return final
+        """Draw without replacement until a candidate passes the rules."""
+        options = info.options
+        if self.inspect_all_alternatives:
+            # Visit every restriction before offering rejected types to use().
+            valid = []
+            rejected = []
+            for name in options:
+                if self.child_allowed(child, ast_type_name, name, context):
+                    valid.append(name)
+                else:
+                    rejected.append(name)
+            for name in rejected:
+                if not self.use():
+                    return name
+            if valid:
+                return self._draw_child_type(valid, stop)
+        else:
+            allowed = self.allowed_child_types(child, ast_type_name, context)
+            if allowed is not None:
+                options = [name for name in options if name in allowed]
+            while options:
+                name = self._draw_child_type(options, stop)
+                try:
+                    self.check_child(child, name, context)
+                    return name
+                except Invalid:
+                    options = [other for other in options if other != name]
 
-        options = []
-        weights = []
-        rejected = []
-        for option in info.options:
-            weight = 0.0
-            if allowed_types is None or option in allowed_types:
-                weight = self.probability(child, option, context)
-            if weight > 0:
-                options.append(option)
-                weights.append(weight)
-            elif inspect_all:
-                rejected.append(option)
-
-        if rejected:
-            # The probe can select one rejected type through use().
-            skipped = [option for option in rejected if not self.use()]
-            assert len(skipped) <= 1, skipped
-            if skipped:
-                return skipped[0]
-
-        if not options:
-            raise Invalid(f"No allowed alternatives for {ast_type_name}")
-        if stop:
-            for final in self.terminal_preferences:
-                if final in options:
-                    return final
-        if len(options) == 1:
-            return options[0]
-        return self.rand.choices(options, weights)[0]
+        raise Invalid(f"No allowed alternatives for {ast_type_name}")
 
     def builtin_values(
         self, child: NodeRef, context: Context
