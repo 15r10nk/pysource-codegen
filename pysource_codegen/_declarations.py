@@ -132,9 +132,12 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             self.visit(value)
         for decorator in node.decorator_list:
             self.visit(decorator)
-        self.visit_annotation(node.returns)
-        for arg in arguments(node):
-            self.visit_annotation(arg.annotation)
+        # Generic signatures use their type parameter scope for annotations.
+        # Defaults and decorators still use names in the enclosing scope.
+        if not getattr(node, "type_params", ()):
+            self.visit_annotation(node.returns)
+            for arg in arguments(node):
+                self.visit_annotation(arg.annotation)
         return node
 
     visit_AsyncFunctionDef = visit_FunctionDef
@@ -142,10 +145,11 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
     def visit_ClassDef(
         self, node: ast.ClassDef
     ) -> ast.AST | list[ast.AST] | None:
-        for keyword in node.keywords:
-            self.visit(keyword.value)
-        for base in node.bases:
-            self.visit(base)
+        if not getattr(node, "type_params", ()):
+            for keyword in node.keywords:
+                self.visit(keyword.value)
+            for base in node.bases:
+                self.visit(base)
         for decorator in node.decorator_list:
             self.visit(decorator)
         self.name_assigned(node.name)
