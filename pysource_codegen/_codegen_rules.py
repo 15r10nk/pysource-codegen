@@ -91,6 +91,18 @@ def _identifier_names(position: tuple[str, str], context: Context) -> set[str] |
     return None
 
 
+def _star_import_allowed(alias: NodeRef, context: Context) -> bool:
+    owner = alias.parent
+    assert isinstance(alias.node, ast.alias)
+    return (
+        context.scope_kind == "module"
+        and owner is not None
+        and isinstance(owner.node, ast.ImportFrom)
+        and owner.lengths["names"] == 1
+        and alias.node.asname is None
+    )
+
+
 def _is_future_import(node: ast.AST) -> bool:
     # Before 3.13 CPython also treats relative __future__ imports as directives.
     return (
@@ -593,17 +605,11 @@ class StdGenerator(AstGenerator):
         return name
 
     def _import_name(self, alias: NodeRef, context: Context) -> str:
-        assert isinstance(alias.node, ast.alias)
         owner = alias.parent
         if owner is not None and isinstance(owner.node, ast.ImportFrom):
             if owner.node.module == "__future__":
                 return self.rand.choice(("annotations", "division"))
-            if (
-                context.scope_kind == "module"
-                and owner.lengths["names"] == 1
-                and alias.node.asname is None
-                and self.rand.choice((False, True))
-            ):
+            if _star_import_allowed(alias, context) and self.rand.choice((False, True)):
                 return "*"
             return self.rand.choice(identifier_pool())
         return self._module_name()
@@ -1229,8 +1235,8 @@ class StdGenerator(AstGenerator):
             if self.use(forbidden):
                 raise Invalid("Cannot bind __debug__ at this position")
         if attr == "name" and isinstance(parent, ast.alias):
-            if value == "*" and context.scope_kind != "module":
-                raise Invalid("Star imports are only allowed at module level")
+            if value == "*" and not _star_import_allowed(node, context):
+                raise Invalid("Expected a single unaliased star in a module-level from import")
             if parent.asname is None and self.use(value.split(".")[0] == "__debug__"):
                 raise Invalid("Import binds __debug__ without an alias")
         if (
