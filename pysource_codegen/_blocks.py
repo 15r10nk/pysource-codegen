@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .ast_info import comprehensions
+from .ast_info import comprehensions, definition_scopes
 from ._limits import BlockCost
 from ._limits import compiler_profile as profile
 
@@ -25,11 +25,10 @@ _MINIMUM_BLOCKS = {
     "Try": BlockCost(1, 1),
     "TryStar": BlockCost(2, 2),
 }
-_SCOPES = ("FunctionDef", "AsyncFunctionDef", "Lambda", "ClassDef")
 _CLEANUP_NODES = ("Name", "Yield", "YieldFrom", "Await")
 
 CHECK_NODES = {*_MINIMUM_BLOCKS, *_CLEANUP_NODES}
-PREPARE_NODES = {*CHECK_NODES, *_SCOPES, *comprehensions, "comprehension"}
+PREPARE_NODES = {*CHECK_NODES, *definition_scopes, *comprehensions, "comprehension"}
 STATEMENT_NODES = {*_MINIMUM_BLOCKS, "withitem", "ExceptHandler"}
 
 
@@ -154,7 +153,7 @@ def allowed(name: str, context: Context) -> bool:
 
 
 def _prepare_scope(name: str, context: Context) -> None:
-    if name in _SCOPES:
+    if name in definition_scopes:
         cost = profile.coroutine if name == "AsyncFunctionDef" else BlockCost()
         context.block_body = BlockBudget(
             cost=cost,

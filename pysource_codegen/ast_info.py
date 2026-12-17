@@ -13,7 +13,7 @@ from .types import NodeType
 from .types import TypeInfo
 from .types import UnionNodeType
 
-comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
+comprehensions = {"GeneratorExp", "ListComp", "SetComp", "DictComp"}
 
 _linked_list_fields: dict[str, tuple[str, ...]] = {
     "MatchClass": ("kwd_attrs", "kwd_patterns"),
@@ -24,6 +24,7 @@ _linked_list_fields: dict[str, tuple[str, ...]] = {
 }
 
 deferred_definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+definition_scopes = {cls.__name__ for cls in deferred_definitions} | {"Lambda"}
 _deferrable = {(cls.__name__, "body") for cls in deferred_definitions} | {
     ("Name", "id"),
     ("Global", "names"),

@@ -9,7 +9,7 @@ from typing import Callable
 from typing import ClassVar
 
 from . import _blocks
-from .ast_info import comprehensions, deferred_definitions
+from .ast_info import comprehensions, deferred_definitions, definition_scopes
 from ._declarations import ScopeDeclarations
 from ._values import available_identifiers
 from ._values import identifier_pool
@@ -1079,7 +1079,7 @@ class StdGenerator(AstGenerator):
         node = child.parent
         assert node is not None
         ctx = context.copy()
-        if kind in ("FunctionDef", "AsyncFunctionDef", "Lambda", "ClassDef"):
+        if kind in definition_scopes:
             self._definition_context(ctx, kind, attr)
         elif kind in comprehensions:
             self._comprehension_context(ctx, kind, attr)
