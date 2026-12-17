@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from typing import Literal
 from typing import Union
 
-ExprContext = Literal["Load", "Store", "Del"]
 BuiltinKind = Literal["identifier", "int", "string", "constant"]
 
 
@@ -16,7 +15,7 @@ class Field:
     optional: bool
     repeated: bool
     deferrable: bool = False
-    expr_context: ExprContext | None = "Load"
+    expr_context: type[ast.expr_context] | None = ast.Load
 
 
 @dataclass(eq=False)

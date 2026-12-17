@@ -15,7 +15,6 @@ from typing import Union
 from .ast_info import get_info
 from ._blocks import BlockBudget, ComprehensionBudget
 from .types import BuiltinNodeType
-from .types import ExprContext
 from .types import Field
 from .types import NodeType
 from .types import TypeInfo
@@ -121,7 +120,7 @@ class Context:
     # True inside TypeAlias.value when also inside ClassDef.body
     in_type_alias_in_class: bool = False
     # Tuple and list elements inherit the context of their unpacking target.
-    expr_context: ExprContext = "Load"
+    expr_context: type[ast.expr_context] = ast.Load
     # True inside TypeAlias.value, bounds/defaults, generic function annotations
     # and generic class bases/keywords (type parameter scope).
     in_type_scope: bool = False
@@ -357,6 +356,12 @@ class AstGenerator:
         depth: int,
     ) -> None:
         _, attr_name = field.position
+        if attr_name == "ctx":
+            # The expression position uniquely determines this union and its
+            # member. Charge both steps to the same budget as other unions.
+            self.nodes += 2
+            setattr(node.node, attr_name, context.expr_context())
+            return
         indices: range | tuple[None]
         values: list[GeneratedValue] | None = None
         if field.repeated:

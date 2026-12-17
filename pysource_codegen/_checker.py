@@ -20,9 +20,9 @@ class AstChecker(StdGenerator):
     def check(self, tree: ast.AST, print=lambda *a: None) -> bool:
         try:
             new_tree = self.generate(type(tree).__name__, target=tree)
+            return equal_ast(tree, new_tree, print)
         except (Invalid, AttributeError, IndexError):
             return False
-        return equal_ast(tree, new_tree, print)
 
     @property
     def rand(self):

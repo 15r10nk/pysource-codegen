@@ -176,8 +176,10 @@ if py314plus:
     _field_child_types["Interpolation", "format_spec"] = frozenset({"JoinedStr"})
 
 _delete_target_types = frozenset({"Name", "Attribute", "Subscript", "List", "Tuple"})
-_target_types = {"Del": _delete_target_types, "Store": _delete_target_types | {"Starred"}}
-_expr_context_types = {name: frozenset({name}) for name in ("Load", "Store", "Del")}
+_target_types: dict[type[ast.expr_context], frozenset[str]] = {
+    ast.Del: _delete_target_types,
+    ast.Store: _delete_target_types | {"Starred"},
+}
 
 _minimum_list_lengths = {
     ("Module", "body"): 0,
@@ -621,7 +623,7 @@ class StdGenerator(AstGenerator):
             if position == ("alias", "name"):
                 assert child.parent is not None
                 return self._import_name(child.parent, context)
-            if position == ("Name", "id") and context.expr_context == "Load":
+            if position == ("Name", "id") and context.expr_context is ast.Load:
                 return self.rand.choice(_load_names)
             used_names = _identifier_names(position, context)
             names = (
@@ -659,9 +661,6 @@ class StdGenerator(AstGenerator):
     def allowed_child_types(
         self, node: NodeRef, ast_type_name: str, context: Context
     ) -> frozenset[str] | None:
-        if ast_type_name == "expr_context":
-            return _expr_context_types[context.expr_context]
-
         if context.in_pattern_expression and ast_type_name in (
             "expr", "unaryop", "operator"
         ):
@@ -670,7 +669,7 @@ class StdGenerator(AstGenerator):
             return None
 
         allowed = _field_child_types.get(node.position)
-        if context.expr_context == "Load":
+        if context.expr_context is ast.Load:
             return allowed
         targets = _target_types[context.expr_context]
         return targets if allowed is None else allowed & targets
@@ -870,7 +869,7 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid
         if (
-            context.expr_context == "Store"
+            context.expr_context is ast.Store
             and isinstance(par.node, (ast.List, ast.Tuple))
             and any(isinstance(element, ast.Starred) for element in par.node.elts)
         ):
@@ -1100,7 +1099,7 @@ class StdGenerator(AstGenerator):
         kind, attr = position
         # Leaf values read their owner's context. Captures need a share of the
         # pattern names and is_async belongs to its comprehension's scope.
-        if attr == "ctx" or (
+        if (
             isinstance(field.info, BuiltinNodeType)
             and not context.in_match_case_pattern
             and kind != "comprehension"
@@ -1149,7 +1148,7 @@ class StdGenerator(AstGenerator):
             ctx.fstring_value_depth += 1
 
         if field.expr_context is not None and not (
-            kind == "Starred" and ctx.expr_context == "Store"
+            kind == "Starred" and ctx.expr_context is ast.Store
         ):
             ctx.expr_context = field.expr_context
         if kind in _blocks.STATEMENT_NODES and not _blocks.enter_statement(
@@ -1162,8 +1161,6 @@ class StdGenerator(AstGenerator):
         self, context: Context, child_context: Context, child: NodeRef
     ) -> None:
         kind, attr = child.position
-        if attr == "ctx":
-            return
 
         node = child.parent
         assert node is not None
@@ -1210,8 +1207,8 @@ class StdGenerator(AstGenerator):
             if isinstance(parent, (ast.Name, ast.Attribute)) and attr in (
                 "id", "attr"
             ):
-                forbidden = context.expr_context == "Store" or (
-                    context.expr_context == "Del"
+                forbidden = context.expr_context is ast.Store or (
+                    context.expr_context is ast.Del
                     and (py314plus or (py310plus and isinstance(parent, ast.Name)))
                 )
             if self.use(forbidden):

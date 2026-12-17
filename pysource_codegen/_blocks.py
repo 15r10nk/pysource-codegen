@@ -6,6 +6,7 @@ reserve cleanup frames for earlier siblings without rescanning their ASTs.
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -131,7 +132,7 @@ def _cleanup(name: str, context: Context, *, apply: bool) -> bool:
     costs = {}
     if plan.class_cleanup is not None:
         costs[plan.class_cleanup] = profile.class_comprehension
-    if context.in_comprehension_target and context.expr_context == "Store":
+    if context.in_comprehension_target and context.expr_context is ast.Store:
         # Older compilers save nested bindings in enclosing inlined
         # comprehensions too, including those with empty targets.
         while plan is not None and plan.inline:
