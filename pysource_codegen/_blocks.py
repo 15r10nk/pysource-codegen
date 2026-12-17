@@ -120,13 +120,14 @@ class ComprehensionBudget:
     last_loop: BlockBudget | None = None
 
 
-def _cleanup_costs(name: str, context: Context) -> dict[BlockBudget, BlockCost]:
-    if name in ("Yield", "YieldFrom", "Await"):
+def _cleanup(name: str, context: Context, *, apply: bool) -> bool:
+    if name != "Name":
         root = context.blocks.root
-        return {root: root.generator_cost}
+        return _reserve_cleanup(root, {root: root.generator_cost}, apply=apply)
+
     plan = context.block_comprehension
     if plan is None or not plan.inline:
-        return {}
+        return True
 
     costs = {}
     if plan.class_cleanup is not None:
@@ -141,16 +142,13 @@ def _cleanup_costs(name: str, context: Context) -> dict[BlockBudget, BlockCost]:
             if not profile.nested_comprehension_bindings:
                 break
             plan = plan.enclosing
-    return costs
+    return _reserve_cleanup(context.blocks, costs, apply=apply)
 
 
 def allowed(name: str, context: Context) -> bool:
-    minimum = _MINIMUM_BLOCKS.get(name)
-    if minimum is not None and not context.blocks.fits(minimum):
-        return False
-    return name not in _CLEANUP_NODES or _reserve_cleanup(
-        context.blocks, _cleanup_costs(name, context)
-    )
+    if name in _CLEANUP_NODES:
+        return _cleanup(name, context, apply=False)
+    return context.blocks.fits(_MINIMUM_BLOCKS[name])
 
 
 def _prepare_scope(name: str, context: Context) -> None:
@@ -196,9 +194,7 @@ def prepare(node: NodeRef, name: str, context: Context, attr_length) -> bool:
     minimum = _MINIMUM_BLOCKS.get(name)
     if minimum is None:
         if name in _CLEANUP_NODES:
-            return _reserve_cleanup(
-                context.blocks, _cleanup_costs(name, context), apply=True
-            )
+            return _cleanup(name, context, apply=True)
         _prepare_scope(name, context)
         return True
 
