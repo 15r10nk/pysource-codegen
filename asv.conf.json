@@ -9,7 +9,7 @@
   "pythons": ["3.15.3"],
   "matrix": {
     "req": {
-      "pip+ast-decompiler": ["@ git+https://github.com/15r10nk/ast_decompiler.git@f07d96457cd206c17829899f155875d00547ac62"],
+      "pip+ast-decompiler": ["@ git+https://github.com/15r10nk/ast_decompiler.git@afc707f6a46e50e85a51aafdf4cb8394f5417735"],
       "asv-runner": ["0.3.1"],
       "hatchling": ["1.32.4"],
       "typing-extensions": ["4.15.0"]
