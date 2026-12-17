@@ -15,13 +15,14 @@ from typing import Union
 from .ast_info import get_info
 from ._blocks import BlockBudget, ComprehensionBudget
 from .types import BuiltinNodeType
+from .types import ConstantValue
 from .types import Field
 from .types import NodeType
 from .types import TypeInfo
 from .types import UnionNodeType
 
 # A generated value can be either an AST node or one of the builtin leaf values
-GeneratedValue = Union[ast.AST, str, int, float, complex, bytes, bool, None]
+GeneratedValue = Union[ast.AST, ConstantValue]
 
 
 class Invalid(Exception):

@@ -10,6 +10,8 @@ from typing import Literal
 from typing import Protocol
 from typing import TypeVar
 
+from .types import ConstantValue
+
 
 T = TypeVar("T", covariant=True)
 
@@ -102,10 +104,14 @@ _CONSTANT_TEXT = (
 
 def sample_constant(
     rand: Random, text: tuple[str | bytes, ...] = _CONSTANT_TEXT
-) -> str | int | float | bytes | bool | None:
-    return rand.choice(
-        [None, *text, rand.randint(0, 20), rand.uniform(0, 20), True, False]
-    )
+) -> ConstantValue:
+    value = rand.choice((*text, None, True, False, Ellipsis, int, float, complex))
+    if not isinstance(value, type):
+        return value
+    if value is float:
+        return rand.uniform(0, 20)
+    number = rand.randint(0, 20)
+    return number if value is int else number * 1j
 
 
 @dataclass(frozen=True)
@@ -116,7 +122,7 @@ class EscapeFreeConstants:
     # Nested f-strings already consume the remaining compatible quotes.
     allow_newlines: bool = False
 
-    def generate(self, rand: Random) -> str | int | float | bytes | bool | None:
+    def generate(self, rand: Random) -> ConstantValue:
         newline = "\n" if self.allow_newlines else ""
         return sample_constant(
             rand, (b"some bytes", "some text", b"", newline, "\t", b"\t")

@@ -3,7 +3,15 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass, field
 from typing import Literal
+from typing import TYPE_CHECKING
 from typing import Union
+
+if TYPE_CHECKING:
+    from builtins import ellipsis as EllipsisType
+else:
+    EllipsisType = type(Ellipsis)  # types.EllipsisType was added in Python 3.10.
+
+ConstantValue = Union[str, int, float, complex, bytes, bool, None, EllipsisType]
 
 BuiltinKind = Literal["identifier", "int", "string", "constant"]
 

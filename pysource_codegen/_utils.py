@@ -7,6 +7,8 @@ from typing import Callable, Iterator, List, Union
 
 from ast_decompiler import decompile as unparse
 
+from .types import ConstantValue
+
 __all__ = [
     "ast_dump",
     "ast_literal",
@@ -20,7 +22,7 @@ __all__ = [
 # Recursive value type used in AST comparisons: can be an AST node, a list of
 # values, or a primitive leaf value. We use a forward reference for the list
 # element type so the alias can be recursive.
-Value = Union[ast.AST, List["Value"], str, int, float, bytes, bool, None]
+Value = Union[ast.AST, List["Value"], ConstantValue]
 
 
 def interpolation_text_matches(node: ast.AST) -> bool:
