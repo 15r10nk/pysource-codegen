@@ -136,9 +136,11 @@ def _cleanup(name: str, context: Context, *, apply: bool) -> bool:
         # Older compilers save nested bindings in enclosing inlined
         # comprehensions too, including those with empty targets.
         while plan is not None and plan.inline:
-            costs[plan.inner] = costs.get(plan.inner, BlockCost()).maximum(
-                profile.inline_comprehension
-            )
+            cost = profile.inline_comprehension
+            if plan.inner in costs:
+                # The outermost comprehension can also own the class cleanup.
+                cost = cost.maximum(costs[plan.inner])
+            costs[plan.inner] = cost
             if not profile.nested_comprehension_bindings:
                 break
             plan = plan.enclosing
