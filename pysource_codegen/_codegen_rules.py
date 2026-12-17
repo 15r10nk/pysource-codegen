@@ -1382,8 +1382,9 @@ class StdGenerator(AstGenerator):
                 inherited, self._choose_walrus_name, replaying=self.replaying
             )
         if sys.version_info >= (3, 14):
-            # A nested lambda may contain a deferred walrus target.
-            for interpolation in inherited.annotation_text:
+            # ast.walk recorded parents before children. Finish inner
+            # templates first so outer text includes their final spelling.
+            for interpolation in reversed(inherited.annotation_text):
                 interpolation.str = f"({unparse(interpolation.value)})"
 
         # Only functions contribute local names to their nested bodies.
