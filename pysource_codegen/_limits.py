@@ -99,8 +99,6 @@ class CompilerProfile:
     generator_expression: BlockCost
     async_comprehension: BlockCost
     inline_comprehensions: bool
-    lazy_annotations: bool
-    generic_defaults_in_outer_scope: bool
     nested_comprehension_bindings: bool
 
 
@@ -144,7 +142,6 @@ def _compiler_profile() -> CompilerProfile:
     # These details changed in maintenance releases too. Compare the raw
     # capacities before accounting for hidden handlers.
     nested = measured.get("nested", block_limit) < measured.get("inline", block_limit)
-    generic = measured.get("generic", block_limit) < block_limit
     async_capacity = measured.get("async", block_limit + 1)
     return CompilerProfile(
         limit=BlockCost(block_limit, handler_limit),
@@ -159,8 +156,6 @@ def _compiler_profile() -> CompilerProfile:
         ),
         async_comprehension=BlockCost(int(async_capacity <= block_limit)),
         inline_comprehensions=sys.version_info >= (3, 12),
-        lazy_annotations=sys.version_info >= (3, 14),
-        generic_defaults_in_outer_scope=generic,
         nested_comprehension_bindings=nested,
     )
 

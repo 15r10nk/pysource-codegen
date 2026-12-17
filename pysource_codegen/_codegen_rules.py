@@ -22,9 +22,7 @@ from ._values import PatternKind
 from ._values import PatternValues
 from ._values import Values
 from ._scopes import COMPREHENSIONS
-from ._scopes import annotation_scope
 from ._scopes import resolve_walrus_targets
-from ._limits import compiler_profile
 from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
 from ._limits import format_spec_trailing_empty_text
@@ -1083,8 +1081,12 @@ class StdGenerator(AstGenerator):
     def _annotation_context(
         ctx: Context, node: NodeRef, position: tuple[str, str]
     ) -> None:
-        generic = py312plus and _is_generic_annotation(node, position)
-        if generic or position in _type_scope_fields:
+        # Generic defaults still execute in the defining function. Enter
+        # the type scope at each annotation, never at the arguments node.
+        type_scope = position in _type_scope_fields or (
+            py312plus and _is_generic_annotation(node, position)
+        )
+        if type_scope:
             ctx.in_type_scope = True
             ctx.can_await = False
         if position in _annotation_fields:
@@ -1113,7 +1115,7 @@ class StdGenerator(AstGenerator):
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = True
 
-        if annotation_scope(node, position, compiler_profile):
+        if type_scope or (py314plus and position in _annotation_fields):
             ctx.function = None
             _blocks.enter_annotation(ctx)
 

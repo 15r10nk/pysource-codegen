@@ -12,14 +12,10 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Callable, TYPE_CHECKING
+from typing import Callable
 
 from ._generator import DeferredScope, Invalid
 from ._limits import compiler_profile
-
-if TYPE_CHECKING:
-    from ._generator import NodeRef
-    from ._limits import CompilerProfile
 
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
@@ -241,27 +237,3 @@ def resolve_walrus_targets(
     for root in dict.fromkeys(scope.walrus_targets.values()):
         visitor.visit(root)
     assert not visitor.pending, "Every pending walrus target must be resolved at scope completion"
-
-
-def annotation_scope(
-    node: NodeRef, position: tuple[str, str], profile: CompilerProfile
-) -> bool:
-    name, attr = position
-    if name == "TypeAlias":
-        return attr == "value"
-    if name in ("TypeVar", "TypeVarTuple", "ParamSpec"):
-        return attr in ("bound", "default_value")
-    if profile.lazy_annotations and position in (
-        ("FunctionDef", "returns"),
-        ("AsyncFunctionDef", "returns"),
-        ("arg", "annotation"),
-        ("AnnAssign", "annotation"),
-    ):
-        return True
-    if name in ("FunctionDef", "AsyncFunctionDef", "ClassDef") and getattr(
-        node.node, "type_params", False
-    ):
-        return attr in ("returns", "bases", "keywords") or (
-            attr == "args" and not profile.generic_defaults_in_outer_scope
-        )
-    return False

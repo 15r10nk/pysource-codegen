@@ -53,9 +53,7 @@ def measure(previous: dict[str, int]) -> None:
     cost("class", "class Class:\n    {statement}", "[global_name for [] in iterable]")
     if sys.version_info >= (3, 12):
         nested = "[[item for item in iterable] for [] in iterable]"
-        generic = "def function[T](value=[item for item in iterable]):\n    pass"
         probe("nested", statements("{statement}", nested))
-        probe("generic", statements("{statement}", generic))
     probe(
         "async",
         (
