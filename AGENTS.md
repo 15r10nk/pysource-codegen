@@ -111,9 +111,8 @@ At the growth limit, preferred terminal types are checked first. The valid-sourc
 overrides `choose_child_type` to visit every alternative and sets
 `check_all_scopes` to validate even scopes without pending names.
 
-Generation then dispatches to:
-- `generate_NodeType` — instantiate the node, then recursively generate each field.
-- `generate_BuiltinNodeType` — produce a leaf value (identifier, int, string, or constant).
+`generate_impl` places the selected concrete node and visits its fields.
+Builtin fields go directly to `generate_BuiltinNodeType` for leaf selection.
 
 `Values` separates leaf generation from validation. The generator calls
 `generate(rand)` and asserts `accepts(value)` on the result; the checker only calls

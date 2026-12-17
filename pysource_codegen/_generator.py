@@ -355,26 +355,6 @@ class AstGenerator:
         """Return whether to generate the child, recording the choice first."""
         return self.choose_placement(child, context) is Placement.CHILD
 
-    def generate_NodeType(
-        self,
-        node: NodeRef,
-        info: NodeType,
-        depth: int,
-        stop: bool,
-        context: Context,
-    ) -> None:
-        node.place(info.ast_type.__new__(info.ast_type))
-        if not info.fields:
-            return
-
-        node.info = info
-        node.stop = stop
-        node.lengths = {}
-        self.prepare_node(node, context)
-        for field in info.fields:
-            if not self.defer_field(node, field, context, depth):
-                self.generate_field(node, field, context, depth)
-
     def attr_length(self, node: NodeRef, attr: str, context: Context) -> int:
         info = node.info
         lengths = node.lengths
@@ -493,24 +473,34 @@ class AstGenerator:
 
     def generate_impl(
         self,
-        child: NodeRef,
+        node: NodeRef,
         info: TypeInfo,
         depth: int,
         context: Context,
     ) -> None:
         self.nodes += 1
         if isinstance(info, BuiltinNodeType):
-            self.generate_BuiltinNodeType(child, info, context)
+            self.generate_BuiltinNodeType(node, info, context)
             return
 
         depth += 1
         stop = depth > self.depth_limit or self.nodes > self.node_limit
         if isinstance(info, UnionNodeType):
-            name = self.choose_child_type(child, info, stop, context)
+            name = self.choose_child_type(node, info, stop, context)
             info = info.options[name]
             # Both the union and its concrete member consume a growth step.
             self.nodes += 1
             depth += 1
             stop = depth > self.depth_limit or self.nodes > self.node_limit
 
-        self.generate_NodeType(child, info, depth, stop, context)
+        node.place(info.ast_type.__new__(info.ast_type))
+        if not info.fields:
+            return
+
+        node.info = info
+        node.stop = stop
+        node.lengths = {}
+        self.prepare_node(node, context)
+        for field in info.fields:
+            if not self.defer_field(node, field, context, depth):
+                self.generate_field(node, field, context, depth)
