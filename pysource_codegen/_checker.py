@@ -69,16 +69,15 @@ class AstChecker(StdGenerator):
     ) -> int:
         return len(getattr(node.target, attr))
 
-    def _should_place_none(self, child: NodeRef, context: Context) -> bool:
-        target_is_none = child.target is None
-        placement = Placement.NONE if target_is_none else Placement.CHILD
+    def choose_placement(self, child: NodeRef, context: Context) -> Placement:
+        placement = Placement.NONE if child.target is None else Placement.CHILD
         if placement not in self.allowed_placements(child, context):
             raise _InvalidTree()
-        return target_is_none
+        return placement
 
     def generate_BuiltinNodeType(self, child, info, context):
         target_value = child.target
-        # Optional None values are handled by _should_place_none before replay.
+        # Optional None values are handled by choose_placement before replay.
         # A constant may itself be None; the other builtin kinds require values.
         if (
             info.kind in ("identifier", "string")

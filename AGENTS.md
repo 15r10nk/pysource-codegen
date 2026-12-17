@@ -97,7 +97,8 @@ Abstract base class for generation.  Subclasses override hooks:
 | `prepare_node(node, context, attr_length)` | Prepare nodes with fields and plan capture slots using list lengths |
 | `context_after(context, child_context, child)` | Check completed fields and advance shared state without repairing the field |
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
-| `_should_place_none(child, context)` | Whether to place `None` for an optional field (overridden in `AstChecker`) |
+| `prepare_optional_child(child, context)` | Record an optional child decision before generating its contents |
+| `choose_placement(child, context)` | Sample an allowed placement or replay the input choice |
 | `choose_list_length(node, attr, context, stop, minimum, maximum)` | Sample a list length or read it from the target during replay. The shared traversal checks bounds and caches one length per linked group. |
 
 For unions, `generate_impl` resolves the type through `choose_child_type` before
@@ -223,7 +224,7 @@ A deterministic checker built on top of `StdGenerator`.  Given an existing `tree
 
 - `choose_child_type` checks the target type against the union and `child_allowed`, raising `_InvalidTree` if either check fails.
 - `choose_list_length` reads lengths directly from the target tree. Replay uses the shared length for linked fields and the final comparison checks that all target fields match it.
-- `_should_place_none` checks whether the target field is actually `None` and validates that decision against the shared `allowed_placements` rules.
+- `choose_placement` checks whether the target field is actually `None` and validates that decision against the shared `allowed_placements` rules.
 - `_choose_match_names` reads capture allocations from the target; the inherited `_split_required_match_names` validates them using the same bounds as random generation.
 - `generate_BuiltinNodeType` checks the builtin type and any shared
   `builtin_values` restrictions before copying the leaf value
@@ -314,7 +315,7 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 
 - **Enumerate order** — `for i, e in enumerate(value)` (not `e, i`).
 
-- **`AstChecker.rand`** — always raises `AssertionError`.  Any code path that calls `self.rand` in `AstChecker` is a bug.  Use `_should_place_none` or override the relevant `generate_*` method.
+- **`AstChecker.rand`** — always raises `AssertionError`.  Any code path that calls `self.rand` in `AstChecker` is a bug.  Use `choose_placement` or override the relevant `generate_*` method.
 
 ---
 

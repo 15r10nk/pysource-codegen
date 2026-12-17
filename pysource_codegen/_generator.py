@@ -265,9 +265,6 @@ class AstGenerator:
     def rand(self):
         return self._rand
 
-    def cnd(self) -> bool:
-        return self.rand.choice([True, False])
-
     def check_child(
         self, node: NodeRef, child_name: str, context: Context
     ) -> None:
@@ -289,9 +286,6 @@ class AstGenerator:
 
     def context_before(self, context: Context, child: NodeRef) -> Context:
         return context
-
-    def child_selected(self, child: NodeRef, context: Context) -> None:
-        """Record a nonempty field choice before visiting its contents."""
 
     def context_after(
         self, context: Context, child_context: Context, child: NodeRef
@@ -360,13 +354,17 @@ class AstGenerator:
         self, child: NodeRef, context: Context
     ) -> tuple[Placement, ...]:
         """Return the allowed placements for an optional field."""
-        return (Placement.CHILD, Placement.NONE)
+        return (Placement.NONE, Placement.CHILD)
 
-    def _should_place_none(self, child: NodeRef, context: Context) -> bool:
+    def choose_placement(self, child: NodeRef, context: Context) -> Placement:
         placements = self.allowed_placements(child, context)
         if len(placements) == 1:
-            return placements[0] is Placement.NONE
-        return self.cnd()
+            return placements[0]
+        return self.rand.choice(placements)
+
+    def prepare_optional_child(self, child: NodeRef, context: Context) -> bool:
+        """Return whether to generate the child, recording the choice first."""
+        return self.choose_placement(child, context) is Placement.CHILD
 
     def generate_NodeType(
         self,
@@ -421,11 +419,10 @@ class AstGenerator:
             for index in indices:
                 child = NodeRef(node, field.position, index)
                 child_context = self.context_before(context, child)
-                if field.optional and self._should_place_none(child, child_context):
-                    child.place(None)
-                else:
-                    self.child_selected(child, child_context)
+                if not field.optional or self.prepare_optional_child(child, child_context):
                     self.generate_impl(child, field.info, depth, child_context)
+                else:
+                    child.place(None)
                 self.context_after(context, child_context, child)
 
         for field in info.fields:

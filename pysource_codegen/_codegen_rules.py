@@ -380,9 +380,12 @@ class StdGenerator(AstGenerator):
             and self._annotation_suspends_function(context)
         )
 
-    def child_selected(self, child: NodeRef, context: Context) -> None:
+    def prepare_optional_child(self, child: NodeRef, context: Context) -> bool:
+        if self.choose_placement(child, context) is Placement.NONE:
+            return False
         if child.position == ("Return", "value") and context.function is not None:
             context.function.has_value_return = True
+        return True
 
     def prepare_node(
         self,
