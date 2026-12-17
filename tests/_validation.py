@@ -6,6 +6,7 @@ import pickle
 import subprocess
 from typing import Callable
 
+from pysource_codegen._limits import compiler_profile
 from pysource_codegen._utils import equal_ast
 from pysource_codegen._utils import unparse
 from pysource_codegen._utils import walk_childs_first
@@ -14,7 +15,10 @@ from pysource_codegen._utils import walk_childs_first
 def _compile_python(
     source: str, tree: ast.Module, add_detail: Callable[..., None]
 ) -> bool:
-    if (3, 12) <= sys.version_info[:3] < (3, 12, 4):
+    if (3, 12) <= sys.version_info[:3] < (3, 12, 4) or (
+        compiler_profile.limit.handlers < sys.maxsize
+        and any(isinstance(node, ast.comprehension) for node in ast.walk(tree))
+    ):
         # Those compilers can crash on overflowing inlined comprehensions.
         # A compiler crash fails the oracle just as a compilation exception does.
         program = """
@@ -28,6 +32,9 @@ source, tree = pickle.load(sys.stdin.buffer)
 compile(source, '<source>', 'exec', dont_inherit=True)
 compile(ast.fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)
 """
+        # Pickle hits the same implicit keyword.arg bug as deepcopy.
+        if sys.version_info[:3] == (3, 15, 0):
+            tree = _copy_tree(tree)
         result = subprocess.run(
             [sys.executable, "-c", program],
             input=pickle.dumps((source, tree)),

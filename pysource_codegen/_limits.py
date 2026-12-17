@@ -186,12 +186,21 @@ def _compiler_profile() -> CompilerProfile:
     class_comprehension = cost(
         "class Class:\n    {statement}", "[global_name for [] in iterable]"
     )
+    # CPython gh-156091: before 3.13.16, 3.14.8 and 3.15.1 (also on
+    # 3.12), the cleanup for saved comprehension locals uses a handler
+    # without consuming a static block. Combined with an implicit await
+    # this can overflow the compiler's exception stack and crash it.
+    # Detect the fix (3.14 backport dd36d014da2) via the inline probe.
+    if cpython and sys.version_info >= (3, 12) and not inline.blocks:
+        if not separate_handlers:
+            handler_limit = block_limit + 1
+        inline = BlockCost(handlers=1)
+
     if separate_handlers:
         # On 3.12.2/3 one hidden handler fits beyond the static limit, so a
         # with-capacity probe alone cannot observe these runtime handlers.
         generator = BlockCost(generator.blocks, 1)
         coroutine = BlockCost(coroutine.blocks, 1)
-        inline = BlockCost(inline.blocks, 1)
 
     # These details changed in maintenance releases too. Probe the compiler
     # instead of maintaining patch-version tables in the generation rules.

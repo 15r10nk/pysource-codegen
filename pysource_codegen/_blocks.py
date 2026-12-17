@@ -312,12 +312,17 @@ def handler_name_allowed(context: Context) -> bool:
     return context.blocks.fits(BlockCost(cost.blocks - 1, cost.handlers - 1))
 
 
+# GET_ANEXT and its implicit await need two handlers simultaneously.
+# Both are popped before the next clause. Only the static block persists.
+_ASYNC_HANDLERS = BlockCost(handlers=2)
+_ASYNC_STEP = profile.async_comprehension.plus(_ASYNC_HANDLERS)
+
+
 def async_loop(context: Context) -> bool:
     return _reserve_cleanup(
         context.blocks, {context.blocks: profile.async_comprehension}, apply=True
-    ) and context.blocks.require(BlockCost(handlers=1))
+    ) and context.blocks.require(_ASYNC_HANDLERS)
 
 
 def async_allowed(context: Context) -> bool:
-    cost = BlockCost(profile.async_comprehension.blocks, 1)
-    return context.can_await and context.blocks.fits(cost)
+    return context.can_await and context.blocks.fits(_ASYNC_STEP)
