@@ -51,6 +51,11 @@ py313plus = (3, 13) <= sys.version_info
 py314plus = (3, 14) <= sys.version_info
 py315plus = (3, 15) <= sys.version_info
 
+# The restriction on shadowing the implicit class dictionary cell was
+# backported to 3.12.10 and 3.13.3.
+_reserved_classdict = sys.version_info >= (3, 13, 3) or (
+    (3, 12, 10) <= sys.version_info < (3, 13)
+)
 _class_cells = {"__class__", "__classdict__"} if py312plus else {"__class__"}
 _type_parameter_nodes = ("TypeVar", "TypeVarTuple", "ParamSpec")
 
@@ -1181,6 +1186,12 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid("Interpolation text does not match its expression")
         if attr in ("arg", "name", "kwd_attrs") and value is not None:
+            if (
+                value == "__classdict__"
+                and _reserved_classdict
+                and kind in _type_parameter_nodes
+            ):
+                raise Invalid("Reserved type parameter name")
             used_names = _identifier_names(child.position, context)
             if used_names is not None:
                 if value in used_names:
