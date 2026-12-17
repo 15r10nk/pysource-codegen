@@ -673,27 +673,24 @@ class StdGenerator(AstGenerator):
                 return _zero
             return _flag
 
-        constant = child.parent
         if position == ("MatchSingleton", "value"):
             return _pattern_singletons
-        if (
-            position == ("Constant", "value")
-            and constant is not None
-            and context.in_pattern_value
-        ):
+        if position != ("Constant", "value"):
+            return None
+
+        constant = child.parent
+        assert constant is not None
+        if context.in_pattern_value:
             return _pattern_values(constant, context)
-        if (
-            position == ("Constant", "value")
-            and constant is not None
-            and constant.parent is not None
-            and constant.position in (("JoinedStr", "values"), ("TemplateStr", "values"))
-        ):
+        if constant.position in (("JoinedStr", "values"), ("TemplateStr", "values")):
+            assert constant.parent is not None
             text = constant.parent
             assert isinstance(text.node, JoinedStrOrTemplateStr)
             index = constant.parent_attr_index
+            in_spec = _is_format_spec(text)
             empty_tail = (
                 format_spec_trailing_empty_text
-                and _is_format_spec(text)
+                and in_spec
                 and index is not None
                 and text.field_length is not None
                 and index == text.field_length - 1
@@ -701,21 +698,14 @@ class StdGenerator(AstGenerator):
                 and isinstance(text.node.values[index - 1], ast.FormattedValue)
             )
             allow_escapes = py312plus or context.fstring_value_depth == 0
-            forbid_braces = _is_format_spec(text) and not (
-                format_spec_braces and allow_escapes
-            )
             return StringValues(
                 nonempty=not empty_tail,
-                forbidden_characters="{}" if forbid_braces else "",
+                allow_braces=not in_spec or (format_spec_braces and allow_escapes),
                 allow_escapes=allow_escapes,
             )
-        if (
-            position == ("Constant", "value")
-            and not py312plus
-            and context.fstring_value_depth > 0
-        ):
+        if not py312plus and context.fstring_value_depth > 0:
             return EscapeFreeConstants(allow_newlines=context.fstring_value_depth == 1)
-        return super().builtin_values(child, context)
+        return None
 
     def generate_BuiltinNodeType(
         self,

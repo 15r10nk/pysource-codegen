@@ -48,20 +48,17 @@ class FiniteValues(Generic[T]):
 @dataclass(frozen=True)
 class StringValues:
     nonempty: bool = False
-    forbidden_characters: str = ""
+    allow_braces: bool = True
     # Preserve the legacy restriction on repr() inside pre-3.12 f-strings.
     allow_escapes: bool = True
 
     def generate(self, rand: Random) -> str:
-        alphabet = "abcxyzABCXYZ0123456789 ä{}\\\n\t'\""
-        if not self.allow_escapes:
-            # Sampling without quotes also keeps concatenated text escape-free.
-            alphabet = alphabet.translate(str.maketrans("", "", "\\\n\t'\""))
-        alphabet = "".join(c for c in alphabet if c not in self.forbidden_characters)
-        if not alphabet:
-            if not self.nonempty:
-                return ""
-            raise ValueError("No sampling characters remain")
+        alphabet = "abcxyzABCXYZ0123456789 ä"
+        if self.allow_braces:
+            alphabet += "{}"
+        if self.allow_escapes:
+            # Quotes can require escaping in concatenated text, too.
+            alphabet += "\\\n\t'\""
         length = rand.randint(1 if self.nonempty else 0, 20)
         return "".join(rand.choices(alphabet, k=length))
 
@@ -69,7 +66,7 @@ class StringValues:
         return (
             isinstance(value, str)
             and (not self.nonempty or bool(value))
-            and not any(c in value for c in self.forbidden_characters)
+            and (self.allow_braces or ("{" not in value and "}" not in value))
             and (self.allow_escapes or "\\" not in repr(value))
         )
 
