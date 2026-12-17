@@ -109,18 +109,15 @@ def ast_literal(value: object, indent: int = 0) -> str:
 
 def arguments(
     node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda,
-) -> list[ast.arg]:
+) -> Iterator[ast.arg]:
     args = node.args
-    lst: list[ast.arg | None] = [
-        *args.args,
-        args.vararg,
-        *args.kwonlyargs,
-        args.kwarg,
-    ]
-
-    lst += args.posonlyargs
-
-    return [arg for arg in lst if arg is not None]
+    yield from args.args
+    if args.vararg is not None:
+        yield args.vararg
+    yield from args.kwonlyargs
+    if args.kwarg is not None:
+        yield args.kwarg
+    yield from args.posonlyargs
 
 
 def walk_childs_first(node: ast.AST) -> Iterator[ast.AST]:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Callable, TYPE_CHECKING
 
@@ -20,8 +21,11 @@ if TYPE_CHECKING:
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
-def defaults(args: ast.arguments) -> list[ast.expr]:
-    return [value for value in [*args.defaults, *args.kw_defaults] if value is not None]
+def defaults(args: ast.arguments) -> Iterator[ast.expr]:
+    yield from args.defaults
+    for value in args.kw_defaults:
+        if value is not None:
+            yield value
 
 
 class CompilerOrderVisitor(ast.NodeVisitor):
