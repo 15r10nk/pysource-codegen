@@ -387,7 +387,7 @@ class StdGenerator(AstGenerator):
         node: NodeRef,
         context: Context,
     ) -> None:
-        kind = type(node.node).__name__
+        kind = node.info.name
         if kind in _blocks.PREPARE_NODES and not _blocks.prepare(
             node, kind, context, self.attr_length
         ):
@@ -1561,7 +1561,7 @@ class StdGenerator(AstGenerator):
         # Reserve a slot for captures when sampling. Replay uses the input
         # shape because other pattern fields can provide those captures.
         if length == 0 and (
-            (type(node.node).__name__, attrs[0]) in _capture_list_fields
+            (node.info.name, attrs[0]) in _capture_list_fields
             and self._remaining_pattern_names(context)
         ):
             return 1
@@ -1571,7 +1571,7 @@ class StdGenerator(AstGenerator):
         self, node: NodeRef, attr_name: str, context: Context
     ) -> tuple[int, int | None]:
         owner = node.node
-        kind = type(owner).__name__
+        kind = node.info.name
         default = 1 if attr_name in ("body", "generators") else 0
         minimum = _minimum_list_lengths.get((kind, attr_name), default)
         if isinstance(owner, ast.arguments) and attr_name == "defaults":

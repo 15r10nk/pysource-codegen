@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import List
 from typing import Literal
-from typing import Tuple
-from typing import Type
 from typing import Union
 
 
@@ -20,9 +17,10 @@ class Field:
 
 @dataclass(eq=False)
 class NodeType:
-    fields: List[Field]
-    linked_fields: Tuple[str, ...]
-    ast_type: Type[ast.AST]
+    name: str
+    ast_type: type[ast.AST]
+    linked_fields: tuple[str, ...] = ()
+    fields: list[Field] = field(default_factory=list)
 
 
 @dataclass

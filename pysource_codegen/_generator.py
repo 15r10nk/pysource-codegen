@@ -398,7 +398,7 @@ class AstGenerator:
                 raise Invalid("No allowed list length")
             length = self.choose_list_length(node, attrs, context, minimum, maximum)
             if length < minimum or (maximum is not None and length > maximum):
-                raise Invalid(f"Invalid list length for {info.ast_type.__name__}.{attr}")
+                raise Invalid(f"Invalid list length for {info.name}.{attr}")
             lengths[attr] = length
         return lengths[attr]
 

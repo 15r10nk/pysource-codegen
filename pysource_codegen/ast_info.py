@@ -58,14 +58,14 @@ def get_info(name: str) -> NodeType | BuiltinNodeType | UnionNodeType:
         if doc:
             m = re.fullmatch(r"(\w*)", doc)
             if m:
-                nt_node = NodeType([], (), getattr(ast, name))
+                nt_node = NodeType(name, getattr(ast, name))
                 type_name = m.group(1)
                 type_infos[type_name] = nt_node
             else:
                 m = re.fullmatch(r"(\w*)\((.*)\)", doc)
                 if m:
                     nt_node = NodeType(
-                        [], _linked_list_fields.get(name, ()), getattr(ast, name)
+                        name, getattr(ast, name), _linked_list_fields.get(name, ())
                     )
                     type_name = m.group(1)
                     # Register before descending so recursive fields point back here.

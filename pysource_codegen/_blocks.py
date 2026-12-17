@@ -283,7 +283,7 @@ def _statement_cost(node: NodeRef, position: tuple[str, str]) -> BlockCost | Non
         elif attr in ("handlers", "orelse"):
             cost = int(final) + (attr == "handlers")
     elif name == "ExceptHandler" and attr == "body":
-        star = node.parent is not None and type(node.parent.node).__name__ == "TryStar"
+        star = node.parent is not None and node.parent.info.name == "TryStar"
         handler = (
             profile.named_exception_handler
             if getattr(node.node, "name")
@@ -303,7 +303,7 @@ def enter_statement(child: Context, node: NodeRef, position: tuple[str, str]) ->
 
 
 def length_max(node: NodeRef, attr: str, context: Context) -> int | None:
-    name = type(node.node).__name__
+    name = node.info.name
     with_items = attr == "items" and name in ("With", "AsyncWith")
     try_clauses = attr in ("finalbody", "handlers") and name in ("Try", "TryStar")
     if not (with_items or try_clauses):
