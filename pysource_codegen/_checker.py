@@ -8,6 +8,7 @@ from pysource_codegen._generator import Invalid
 from pysource_codegen._generator import NodeRef
 from pysource_codegen._generator import Placement
 from pysource_codegen._utils import equal_ast
+from pysource_codegen.types import Field
 
 
 class AstChecker(StdGenerator):
@@ -24,13 +25,15 @@ class AstChecker(StdGenerator):
     def rand(self):
         assert False
 
-    def context_before(self, context: Context, child: NodeRef) -> Context:
+    def context_before(
+        self, context: Context, child: NodeRef, field: Field
+    ) -> Context:
         # Follow the same edge in the input once, including for deferred bodies.
         assert child.parent is not None
         value = getattr(child.parent.target, child.position[1])
         index = child.parent_attr_index
         child.target = value if index is None else value[index]
-        return super().context_before(context, child)
+        return super().context_before(context, child, field)
 
     def _planned_match_case_names(self, node):
         return self._pattern_bound_names(node.target.pattern)

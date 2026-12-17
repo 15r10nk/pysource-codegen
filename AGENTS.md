@@ -139,7 +139,9 @@ irrefutable pattern only in the final case (or a guarded case), and only in the
 last OR alternative. Container subpatterns reset that restriction. Cases and OR
 alternatives are never reordered or truncated after generation.
 
-`Context.copy()` is a native shallow dictionary copy: scalar flags are local to
+Leaf fields read the parent context directly unless a pattern allocates captures
+or a comprehension needs a separate scope for its async flag.
+`Context.copy()` uses a shallow dictionary copy. Scalar flags are local to
 the child, while mutable block budgets and keyword-name sets remain shared
 between siblings. Each call/class gets a fresh keyword-name set in `prepare_node`;
 `context_after` registers explicit keyword names and rejects duplicates. Unpacking

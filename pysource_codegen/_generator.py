@@ -72,7 +72,7 @@ class DeferredScope:
 class Context:
     """Mutable scope-tracking context threaded through the generator.
 
-    Copied once per context_before call; the copy is then mutated in place.
+    Children that change local flags receive a shallow copy.
     Scalar flags are private to the child. Block budgets and per-list name state
     stay shared to retain constraints between siblings; capture plans are immutable.
     """
@@ -292,7 +292,9 @@ class AstGenerator:
         """
         return condition
 
-    def context_before(self, context: Context, child: NodeRef) -> Context:
+    def context_before(
+        self, context: Context, child: NodeRef, field: Field
+    ) -> Context:
         return context
 
     def context_after(
@@ -426,7 +428,7 @@ class AstGenerator:
 
             for index in indices:
                 child = NodeRef(node, field.position, index)
-                child_context = self.context_before(context, child)
+                child_context = self.context_before(context, child, field)
                 if not field.optional or self.prepare_optional_child(child, child_context):
                     self.generate_impl(child, field.info, depth, child_context)
                 else:

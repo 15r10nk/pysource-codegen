@@ -1306,11 +1306,18 @@ class StdGenerator(AstGenerator):
         if kind != "Starred" or ctx.expr_context != "Store":
             ctx.expr_context = _target_contexts.get(position, "Load")
 
-    def context_before(self, context: Context, child: NodeRef) -> Context:
+    def context_before(
+        self, context: Context, child: NodeRef, field: Field
+    ) -> Context:
         position = child.position
         kind, attr = position
-        # Load, Store and Del have no fields and only read the expression context.
-        if attr == "ctx":
+        # Leaf values read their owner's context. Captures need a share of the
+        # pattern names and is_async belongs to its comprehension's scope.
+        if attr == "ctx" or (
+            isinstance(field.info, BuiltinNodeType)
+            and not context.in_match_case_pattern
+            and kind != "comprehension"
+        ):
             return context
 
         node = child.parent
