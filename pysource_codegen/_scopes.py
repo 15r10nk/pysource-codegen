@@ -122,8 +122,8 @@ def visit_walrus_bindings(
 
 @dataclass
 class _ComprehensionState:
-    bindings: set[str]
     remaining_target_names: Counter[str]
+    bindings: set[str] = field(default_factory=set)
     target_reads: set[str] = field(default_factory=set)
     completed_assignments: set[str] = field(default_factory=set)
     in_target: bool = False
@@ -151,14 +151,12 @@ class _WalrusTargets(CompilerOrderTransformer):
             self.scopes = enclosing
 
     def visit_comprehension_body(self, node):
-        names = [
-            name
-            for generator in node.generators
-            for name in scope_names(generator.target)
-        ]
         state = _ComprehensionState(
-            {name.id for name in names if isinstance(name.ctx, ast.Store)},
-            Counter(name.id for name in names),
+            Counter(
+                name.id
+                for generator in node.generators
+                for name in scope_names(generator.target)
+            )
         )
         self.scopes.append(state)
         try:
@@ -179,7 +177,11 @@ class _WalrusTargets(CompilerOrderTransformer):
         if self.scopes and self.scopes[-1].in_target:
             state = self.scopes[-1]
             state.remaining_target_names[node.id] -= 1
-            if isinstance(node.ctx, ast.Load):
+            # Nested comprehensions only see bindings visited so far.
+            # Later targets constrain assignments in their own scope.
+            if isinstance(node.ctx, ast.Store):
+                state.bindings.add(node.id)
+            elif isinstance(node.ctx, ast.Load):
                 state.target_reads.add(node.id)
         return node
 
