@@ -77,10 +77,6 @@ class BlockBudget:
                 peak = peak.plus(current.cost)
         return True
 
-    def enter(self, cost: BlockCost = BlockCost()) -> BlockBudget:
-        self.require(cost)
-        return BlockBudget(parent=self, cost=cost, peak=cost)
-
 
 def _reserve_cleanup(
     costs: dict[BlockBudget, BlockCost], *, apply: bool = False
@@ -187,7 +183,7 @@ def _prepare_scope(name: str, context: Context) -> None:
     elif name in comprehensions:
         inline = profile.inline_comprehensions and name != "GeneratorExp"
         cost = profile.generator_expression if name == "GeneratorExp" else BlockCost()
-        inner = context.blocks.enter() if inline else BlockBudget(cost=cost, peak=cost)
+        inner = BlockBudget(parent=context.blocks if inline else None, cost=cost, peak=cost)
         enclosing = context.block_comprehension
         # An inlined comprehension shares the outer class cleanup region.
         class_cleanup = None
@@ -206,7 +202,7 @@ def _prepare_scope(name: str, context: Context) -> None:
         context.blocks = inner
     elif name == "comprehension" and context.block_comprehension is not None:
         plan = context.block_comprehension
-        context.blocks = (plan.loops[-1] if plan.loops else plan.inner).enter()
+        context.blocks = BlockBudget(parent=plan.loops[-1] if plan.loops else plan.inner)
         plan.loops.append(context.blocks)
 
 
@@ -296,9 +292,9 @@ def _statement_cost(node: NodeRef, position: tuple[str, str]) -> BlockCost | Non
 def enter_statement(child: Context, node: NodeRef, position: tuple[str, str]) -> bool:
     cost = _statement_cost(node, position)
     if cost is not None:
-        if not child.blocks.fits(cost):
+        if not child.blocks.require(cost):
             return False
-        child.blocks = child.blocks.enter(cost)
+        child.blocks = BlockBudget(parent=child.blocks, cost=cost, peak=cost)
     return True
 
 
