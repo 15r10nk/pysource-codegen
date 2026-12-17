@@ -24,7 +24,6 @@ _linked_list_fields: dict[str, tuple[str, ...]] = {
 }
 
 deferred_definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-definition_scopes = {cls.__name__ for cls in deferred_definitions} | {"Lambda"}
 _deferrable = {(cls.__name__, "body") for cls in deferred_definitions} | {
     ("Name", "id"),
     ("Global", "names"),

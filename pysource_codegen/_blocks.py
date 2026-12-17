@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .ast_info import comprehensions, definition_scopes
+from .ast_info import comprehensions
 from ._limits import BlockCost
 from ._limits import compiler_profile as profile
 
@@ -28,7 +28,7 @@ _MINIMUM_BLOCKS = {
 _CLEANUP_NODES = ("Name", "Yield", "YieldFrom", "Await")
 
 CHECK_NODES = {*_MINIMUM_BLOCKS, *_CLEANUP_NODES}
-PREPARE_NODES = {*CHECK_NODES, *definition_scopes, *comprehensions, "comprehension"}
+PREPARE_NODES = {*CHECK_NODES, *comprehensions, "comprehension"}
 STATEMENT_NODES = {*_MINIMUM_BLOCKS, "withitem", "ExceptHandler"}
 
 
@@ -153,19 +153,7 @@ def allowed(name: str, context: Context) -> bool:
 
 
 def _prepare_scope(name: str, context: Context) -> None:
-    if name in definition_scopes:
-        cost = profile.coroutine if name == "AsyncFunctionDef" else BlockCost()
-        context.block_body = BlockBudget(
-            cost=cost,
-            peak=cost,
-            class_scope=name == "ClassDef",
-            generator_cost=(
-                profile.generator
-                if name in ("FunctionDef", "AsyncFunctionDef")
-                else BlockCost()
-            ),
-        )
-    elif name in comprehensions:
+    if name in comprehensions:
         inline = profile.inline_comprehensions and name != "GeneratorExp"
         cost = profile.generator_expression if name == "GeneratorExp" else BlockCost()
         inner = BlockBudget(parent=context.blocks if inline else None, cost=cost, peak=cost)
@@ -211,8 +199,14 @@ def prepare(node: NodeRef, name: str, context: Context, attr_length) -> bool:
 
 
 def enter_body(ctx: Context) -> None:
-    assert ctx.block_body is not None
-    ctx.blocks = ctx.block_body
+    function = ctx.function
+    cost = profile.coroutine if function and function.is_async else BlockCost()
+    ctx.blocks = BlockBudget(
+        cost=cost,
+        peak=cost,
+        class_scope=ctx.scope_kind == "class",
+        generator_cost=profile.generator if function else BlockCost(),
+    )
     ctx.block_comprehension = None
 
 

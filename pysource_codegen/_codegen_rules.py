@@ -9,7 +9,7 @@ from typing import Callable
 from typing import ClassVar
 
 from . import _blocks
-from .ast_info import comprehensions, deferred_definitions, definition_scopes
+from .ast_info import comprehensions, deferred_definitions
 from ._declarations import ScopeDeclarations
 from ._values import available_identifiers
 from ._values import identifier_pool
@@ -319,11 +319,7 @@ class StdGenerator(AstGenerator):
             prepare(self, node, context)
 
     def _prepare_definition(self, node: NodeRef, context: Context) -> None:
-        if isinstance(node.node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            context.body_function = FunctionState(
-                is_async=isinstance(node.node, ast.AsyncFunctionDef)
-            )
-        elif isinstance(node.node, ast.ClassDef):
+        if isinstance(node.node, ast.ClassDef):
             context.keyword_names = set()
         if py312plus:
             context.type_parameters = TypeParameterState()
@@ -968,17 +964,14 @@ class StdGenerator(AstGenerator):
                 ctx.pending_captures = self._split_required_match_names(context, child)
 
     @staticmethod
-    def _definition_context(ctx: Context, kind: str, attr: str) -> None:
-        if kind != "ClassDef":
-            ctx.in_type_alias_in_class = False
-        if attr != "body":
-            return
-
-        _blocks.enter_body(ctx)
+    def _enter_body(ctx: Context, kind: str) -> None:
         ctx.function = (
-            ctx.body_function if kind in ("FunctionDef", "AsyncFunctionDef") else None
+            FunctionState(is_async=kind == "AsyncFunctionDef")
+            if kind in ("FunctionDef", "AsyncFunctionDef")
+            else None
         )
         ctx.scope_kind = "class" if kind == "ClassDef" else "function"
+        _blocks.enter_body(ctx)
         ctx.can_await = kind == "AsyncFunctionDef" or ctx.in_unevaluated_annotation
         ctx.in_loop = False
         ctx.in_comprehension_scope = False
@@ -1079,8 +1072,10 @@ class StdGenerator(AstGenerator):
         node = child.parent
         assert node is not None
         ctx = context.copy()
-        if kind in definition_scopes:
-            self._definition_context(ctx, kind, attr)
+        if kind == "Lambda":
+            ctx.in_type_alias_in_class = False
+            if attr == "body":
+                self._enter_body(ctx, kind)
         elif kind in comprehensions:
             self._comprehension_context(ctx, kind, attr)
         elif kind == "comprehension":
@@ -1305,6 +1300,8 @@ class StdGenerator(AstGenerator):
             assert isinstance(definition, deferred_definitions)
             body_context = enclosing.copy()
             body_context.scope = DeferredScope(visible=inherited.visible)
+            # All statements share one function state and block budget.
+            self._enter_body(body_context, node.info.name)
             self.generate_field(node, field, body_context, depth)
             body = ast.Module(body=definition.body, type_ignores=[])
             self._finish_scope(body, body_context, definition)

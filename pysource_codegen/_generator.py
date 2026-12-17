@@ -78,9 +78,7 @@ class Context:
 
     scope: DeferredScope = field(default_factory=DeferredScope)
     function: FunctionState | None = None
-    body_function: FunctionState | None = None
     blocks: BlockBudget = field(default_factory=BlockBudget)
-    block_body: BlockBudget | None = None
     block_comprehension: ComprehensionBudget | None = None
 
     # Shared by keywords of one call/class; nested calls/classes get a fresh set.
