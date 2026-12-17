@@ -858,16 +858,25 @@ class StdGenerator(AstGenerator):
             # Only prior direct siblings have been placed here. Nested targets
             # have their own sequence; expression unpacking has no such limit.
             raise Invalid("Multiple starred targets in one unpacking sequence")
-        if (
-            not py311plus
-            and p_info == ("Tuple", "elts")
-            and par.parent is not None
-            and par.position == ("Subscript", "slice")
-        ):
+        if p_info != ("Tuple", "elts"):
+            return
+        if not py311plus and par.position == ("Subscript", "slice"):
             # Unpacking directly in a subscript requires Python 3.11.
-            # Nested tuples are allowed in ordinary indices such as a[(*xs,), y].
             raise Invalid
-        if context.in_ann_assign_subscript_slice:
+
+        # A bare annotation such as a[*xs]: T forbids starred indices even
+        # through nested tuples. A list or other expression ends the index.
+        while par.position == ("Tuple", "elts") and par.parent is not None:
+            par = par.parent
+        subscript = par.parent
+        if (
+            par.position == ("Subscript", "slice")
+            and subscript is not None
+            and subscript.position == ("AnnAssign", "target")
+            and subscript.parent is not None
+            and isinstance(subscript.parent.node, ast.AnnAssign)
+            and subscript.parent.node.value is None
+        ):
             raise Invalid("Starred index in an annotated assignment without a value")
 
     def _check_yield(
@@ -1065,28 +1074,6 @@ class StdGenerator(AstGenerator):
             ctx.function = None
             _blocks.enter_annotation(ctx)
 
-    @staticmethod
-    def _target_context(ctx: Context, node: NodeRef, position: tuple[str, str]) -> None:
-        kind, attr = position
-        if attr == "elts" and kind in ("Tuple", "List"):
-            # A tuple continues the index list. A list is an ordinary
-            # expression and may unpack elements, as in a[[*x]]: T.
-            if kind == "List":
-                ctx.in_ann_assign_subscript_slice = False
-            return
-
-        # AnnAssign.value is generated first. Only the direct target's
-        # subscript slice forbids starred unpacking when the value is absent.
-        ctx.in_ann_assign_subscript_slice = (
-            position == ("Subscript", "slice")
-            and node.position == ("AnnAssign", "target")
-            and node.parent is not None
-            and isinstance(node.parent.node, ast.AnnAssign)
-            and node.parent.node.value is None
-        )
-        if kind != "Starred" or ctx.expr_context != "Store":
-            ctx.expr_context = _target_contexts.get(position, "Load")
-
     def context_before(
         self, context: Context, child: NodeRef, field: Field
     ) -> Context:
@@ -1140,7 +1127,12 @@ class StdGenerator(AstGenerator):
         elif position == ("FormattedValue", "value"):
             ctx.fstring_value_depth += 1
 
-        self._target_context(ctx, node, position)
+        # Unpacking elements inherit the context of their target.
+        if not (
+            (attr == "elts" and kind in ("Tuple", "List"))
+            or (kind == "Starred" and ctx.expr_context == "Store")
+        ):
+            ctx.expr_context = _target_contexts.get(position, "Load")
         if kind in _blocks.STATEMENT_NODES and not _blocks.enter_statement(
             ctx, node, position
         ):

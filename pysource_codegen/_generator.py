@@ -144,9 +144,6 @@ class Context:
     fstring_format_depth: int = 0
     # Nesting depth of FormattedValue.value in the ancestor chain
     fstring_value_depth: int = 0
-    # A subscript target without an assigned value forbids starred indices
-    # through nested tuples, but other expressions start their own context.
-    in_ann_assign_subscript_slice: bool = False
     # Python 3.12 restricts lambdas and comprehensions in annotations of
     # generic definitions inside classes. Type parameters are generated first.
     in_typed_func_annotation_in_class: bool = False
