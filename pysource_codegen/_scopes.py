@@ -1,4 +1,4 @@
-"""Ordered traversal of expression scopes shared by repairs and scope analysis.
+"""Ordered traversal of expression scopes for name resolution and validation.
 
 Lambda defaults and a comprehension's first iterable belong to the enclosing
 scope. Body hooks make that boundary explicit without duplicating traversal.
@@ -10,6 +10,8 @@ import ast
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable, TYPE_CHECKING
+
+from ._generator import Invalid
 
 if TYPE_CHECKING:
     from ._generator import NodeRef
@@ -132,13 +134,11 @@ class _WalrusTargets(CompilerOrderTransformer):
         self,
         pending: set[ast.Name],
         choose: Callable[[Callable[[str], bool]], str],
-        reject: Callable[[str], None],
         *,
         allow_target_reads: bool,
     ) -> None:
         self.pending = pending
         self.choose = choose
-        self.reject = reject
         self.allow_target_reads = allow_target_reads
         self.scopes: list[_ComprehensionState] = []
 
@@ -207,7 +207,7 @@ class _WalrusTargets(CompilerOrderTransformer):
             target.id = self.choose(allowed)
             self.pending.remove(target)
         elif state is not None and not allowed(target.id):
-            self.reject("Walrus target conflicts with a comprehension target")
+            raise Invalid("Walrus target conflicts with a comprehension target")
 
         self.visit(node.value)
         if state is not None:
@@ -219,11 +219,10 @@ def resolve_walrus_targets(
     node: ast.AST,
     pending: set[ast.Name],
     choose: Callable[[Callable[[str], bool]], str],
-    reject: Callable[[str], None],
     *,
     allow_target_reads: bool,
 ) -> None:
-    _WalrusTargets(pending, choose, reject, allow_target_reads=allow_target_reads).visit(node)
+    _WalrusTargets(pending, choose, allow_target_reads=allow_target_reads).visit(node)
     assert not pending, "Every pending walrus target must be resolved at scope completion"
 
 

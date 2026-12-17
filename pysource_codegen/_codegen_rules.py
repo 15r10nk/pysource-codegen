@@ -1500,10 +1500,6 @@ class StdGenerator(AstGenerator):
             return self.rand.choice(available)
         return self.rand.choice(candidates)
 
-    @staticmethod
-    def _reject_walrus_name(message: str) -> None:
-        raise Invalid(message)
-
     def defer_field(
         self,
         node: NodeRef,
@@ -1558,7 +1554,6 @@ class StdGenerator(AstGenerator):
                 tree,
                 inherited.walrus_targets,
                 self._choose_walrus_name,
-                self._reject_walrus_name,
                 allow_target_reads=py312plus,
             )
         if not inherited.has_declarations and not inherited.bodies:
