@@ -82,9 +82,7 @@ def _copy_tree(tree: ast.Module) -> ast.Module:
 
 def _normalize_roundtrip(tree: ast.Module) -> None:
     """Normalize type ignores and template text in place."""
-    for node in ast.walk(tree):
-        if hasattr(node, "type_ignores"):
-            node.type_ignores = []
+    tree.type_ignores = []
     if sys.version_info >= (3, 14):
         for node in walk_childs_first(tree):
             if isinstance(node, ast.Interpolation):
@@ -105,6 +103,28 @@ def _normalize_roundtrip(tree: ast.Module) -> None:
                 node.str = interpolation.str
 
 
+def _roundtrips(
+    tree: ast.Module, source: str, add_detail: Callable[..., None]
+) -> bool:
+    # Parse the original source first so stale template text cannot hide
+    # a changed expression, conversion or format specifier.
+    parsed = ast.parse(source)
+    needs_normalization = bool(tree.type_ignores) or (
+        sys.version_info >= (3, 14)
+        and any(isinstance(node, ast.Interpolation) for node in ast.walk(tree))
+    )
+    if not needs_normalization:
+        return equal_ast(parsed, tree, add_detail)
+
+    normalized = _copy_tree(tree)
+    _normalize_roundtrip(normalized)
+    _normalize_roundtrip(parsed)
+    if not equal_ast(parsed, normalized, add_detail):
+        return False
+    # Check the canonical text too. Some parsers corrupt Interpolation.str.
+    return equal_ast(ast.parse(unparse(normalized)), normalized, add_detail)
+
+
 def is_valid_python(
     tree: ast.Module,
     add_detail: Callable[..., None] = lambda *items: None,
@@ -119,18 +139,8 @@ def is_valid_python(
             warnings.simplefilter("ignore", SyntaxWarning)
             # Parse before compiling raw ASTs: malformed trees can crash older
             # CPython compilers instead of raising a Python exception.
-            # Normalize after parsing the original source so stale template text
-            # cannot hide a changed expression, conversion or format specifier.
             source = unparse(tree)
-            parsed = ast.parse(source)
-            normalized = _copy_tree(tree)
-            _normalize_roundtrip(normalized)
-            _normalize_roundtrip(parsed)
-            if not equal_ast(parsed, normalized, add_detail):
-                return False
-            # Retain the canonical round-trip check too: older CPython versions
-            # can parse the value correctly but corrupt Interpolation.str.
-            if not equal_ast(ast.parse(unparse(normalized)), normalized, add_detail):
+            if not _roundtrips(tree, source, add_detail):
                 return False
 
             if sys.version_info >= (3, 14):
