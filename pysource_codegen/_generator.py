@@ -140,8 +140,6 @@ class Context:
     in_ann_assign_annotation: bool = False
     # True inside TypeAlias.value when also inside ClassDef.body
     in_type_alias_in_class: bool = False
-    # True inside AnnAssign.target
-    in_ann_assign_target: bool = False
     # Tuple and list elements inherit the context of their unpacking target.
     expr_context: ExprContext = "Load"
     # True inside TypeAlias.value, bounds/defaults, generic function annotations
@@ -177,22 +175,9 @@ class Context:
     # (including through nested Tuple/List elts).  Starred is a SyntaxError in this
     # position on py311+ even though it is valid in regular assignment Subscript.slices.
     in_ann_assign_subscript_slice: bool = False
-    # True when inside AnnAssign.target and the AnnAssign already has a non-None
-    # value.  Meaningful only when in_ann_assign_target is True.  Requires that
-    # The schema generates AnnAssign.value before AnnAssign.target.
-    ann_assign_has_value: bool = (
-        False  # True inside FunctionDef.returns, AsyncFunctionDef.returns, arg.annotation of a
-    )
-    # type-parameterized function, OR ClassDef.bases/ClassDef.keywords of a
-    # type-parameterized class, when the function/class is nested inside a ClassDef.
-    # On Python 3.12 (not 3.13+), comprehensions and lambdas in these annotation
-    # positions raise SyntaxError ("Cannot use comprehension/lambda in annotation scope
-    # within class scope").  Requires the schema to generate type_params before
-    # args/returns/bases/keywords for FunctionDef/AsyncFunctionDef/ClassDef.
-    # Cleared at function/lambda/class body and comprehension elt/key/value boundaries.
-    in_typed_func_annotation_in_class: bool = (
-        False  # True when inside AsyncFunctionDef.body (transitively through comprehensions),
-    )
+    # Python 3.12 restricts lambdas and comprehensions in annotations of
+    # generic definitions inside classes. Type parameters are generated first.
+    in_typed_func_annotation_in_class: bool = False
 
     def copy(self) -> Context:
         new = Context.__new__(Context)

@@ -1063,9 +1063,6 @@ class StdGenerator(AstGenerator):
             # Unpacking directly in a subscript requires Python 3.11.
             # A nested tuple, as in a[(*items,)], is still allowed.
             raise Invalid
-        if context.in_ann_assign_target:
-            # TODO this might be a cpython bug
-            raise Invalid
         if py311plus and context.in_ann_assign_subscript_slice:
             # SyntaxError: can't use starred expression here
             # On py311+ `a[*x,] = y` is valid but `a[*x,]: T` is not.
@@ -1303,19 +1300,19 @@ class StdGenerator(AstGenerator):
     @staticmethod
     def _target_context(ctx: Context, node: NodeRef, position: tuple[str, str]) -> None:
         kind, attr = position
-        elements = attr == "elts" and kind in ("Tuple", "List")
-        # A starred slice is invalid for an annotated assignment without a
-        # value. Only tuple/list elements inherit that restriction.
-        if position == ("Subscript", "slice") and ctx.in_ann_assign_target:
-            ctx.in_ann_assign_subscript_slice = not ctx.ann_assign_has_value
-        elif not elements:
-            ctx.in_ann_assign_subscript_slice = False
-        ctx.in_ann_assign_target = position == ("AnnAssign", "target")
-        if ctx.in_ann_assign_target:
-            ctx.ann_assign_has_value = getattr(node.node, "value", None) is not None
+        if attr == "elts" and kind in ("Tuple", "List"):
+            return
 
-        # A starred unpacking propagates Store to its value.
-        if not elements and not (kind == "Starred" and ctx.expr_context == "Store"):
+        # AnnAssign.value is generated first. Only the direct target's
+        # subscript slice forbids starred unpacking when the value is absent.
+        ctx.in_ann_assign_subscript_slice = (
+            position == ("Subscript", "slice")
+            and node.position == ("AnnAssign", "target")
+            and node.parent is not None
+            and isinstance(node.parent.node, ast.AnnAssign)
+            and node.parent.node.value is None
+        )
+        if kind != "Starred" or ctx.expr_context != "Store":
             ctx.expr_context = _target_contexts.get(position, "Load")
 
     def context_before(self, context: Context, child: NodeRef) -> Context:
