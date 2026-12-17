@@ -3,7 +3,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
+from pkgutil import get_data
 from typing import NamedTuple
 
 
@@ -35,13 +35,18 @@ format_spec_trailing_empty_text = has_format_spec_trailing_empty_text()
 
 
 def _capacities() -> dict[str, int]:
+    # The package may live in a zip archive. Pass the probe to the isolated
+    # interpreter without requiring it to import the package again.
+    probe = get_data("pysource_codegen", "_probe.py")
+    assert probe is not None
+
     # Some early 3.12 compilers crash instead of rejecting an overflowing
     # inlined comprehension. Keep the last successful depth for each probe
     # and resume with the remaining probes in a fresh interpreter.
     measured: dict[str, int] = {}
     while True:
         result = subprocess.run(
-            [sys.executable, "-IS", str(Path(__file__).with_name("_probe.py"))],
+            [sys.executable, "-IS", "-c", probe.decode("utf-8")],
             input="".join(f"{key} {value}\n" for key, value in measured.items()),
             capture_output=True,
             text=True,
