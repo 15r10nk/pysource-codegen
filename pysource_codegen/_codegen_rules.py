@@ -49,12 +49,20 @@ py315plus = (3, 15) <= sys.version_info
 
 _type_parameter_nodes = ("TypeVar", "TypeVarTuple", "ParamSpec")
 
-_comprehension_results = {
-    ("GeneratorExp", "elt"),
-    ("ListComp", "elt"),
-    ("SetComp", "elt"),
-    ("DictComp", "key"),
-    ("DictComp", "value"),
+_annotation_owners = {
+    "FunctionDef", "AsyncFunctionDef", "ClassDef", "arg", "AnnAssign",
+    "TypeAlias", *_type_parameter_nodes,
+}
+_store_targets = {
+    ("For", "target"),
+    ("AsyncFor", "target"),
+    ("AnnAssign", "target"),
+    ("AugAssign", "target"),
+    ("Assign", "targets"),
+    ("withitem", "optional_vars"),
+    ("comprehension", "target"),
+    ("NamedExpr", "target"),
+    ("TypeAlias", "name"),
 }
 _return_annotations = {
     ("arg", "annotation"),
@@ -1183,268 +1191,187 @@ class StdGenerator(AstGenerator):
                 ctx.match_used_names = frozenset()
                 ctx.match_or_required_names = frozenset()
 
+    @staticmethod
+    def _definition_context(ctx: Context, kind: str, attr: str) -> None:
+        ctx.in_comprehension_in_ann_assign_annotation = False
+        if kind != "ClassDef":
+            ctx.in_type_alias_in_class = False
+        if kind != "AsyncFunctionDef":
+            ctx.in_async_context = False
+        if attr != "body":
+            return
+
+        ctx.function = (
+            ctx.body_function if kind in ("FunctionDef", "AsyncFunctionDef") else None
+        )
+        ctx.in_function = kind != "ClassDef"
+        ctx.in_function_or_class = True
+        ctx.in_class_not_function = kind == "ClassDef"
+        ctx.can_await = ctx.in_async_context = kind == "AsyncFunctionDef"
+        ctx.in_loop = False
+        ctx.in_comprehension = False
+        ctx.in_comprehension_scope = False
+        ctx.in_comprehension_target = False
+        ctx.in_comprehension_in_type_scope = False
+        ctx.in_type_scope = False
+        ctx.in_annotation_return_scope = False
+        ctx.in_typed_func_annotation_in_class = False
+        if ctx.in_function:
+            ctx.in_trystar_handler = False
+            ctx.in_ann_assign_annotation = False
+        if kind != "Lambda":
+            ctx.in_lazy_import = False
+
+    @staticmethod
+    def _comprehension_context(ctx: Context, kind: str, attr: str) -> None:
+        ctx.in_comprehension = True
+        # Walruses can escape to the enclosing type scope.
+        if ctx.in_type_scope:
+            ctx.in_comprehension_in_type_scope = True
+        if kind == "GeneratorExp":
+            ctx.in_comprehension_in_ann_assign_annotation = False
+        elif ctx.in_ann_assign_annotation:
+            ctx.in_comprehension_in_ann_assign_annotation = True
+
+        if not py311plus:
+            # Await inherited from a generator expression cannot enter an
+            # eager comprehension's implicit function before Python 3.11.
+            if (
+                kind != "GeneratorExp"
+                and not ctx.in_async_context
+                and not ctx.in_comprehension_in_ann_assign_annotation
+            ):
+                ctx.can_await = False
+            ctx.in_async_context = False
+
+        if attr != "generators":
+            ctx.in_comprehension_target = False
+            ctx.in_comprehension_scope = True
+            ctx.in_ann_assign_annotation = False
+            ctx.in_typed_func_annotation_in_class = False
+            ctx.in_annotation_return_scope = False
+            if kind == "GeneratorExp":
+                ctx.function = None
+                ctx.can_await = True
+                ctx.in_type_scope = False
+
+    @staticmethod
+    def _clause_context(ctx: Context, node: NodeRef, attr: str) -> None:
+        if attr == "iter":
+            ctx.in_comprehension_iter = True
+            # Only the first iterable belongs to the surrounding scope.
+            if node.parent_attr_index == 0:
+                return
+        ctx.in_comprehension_target = attr == "target"
+        ctx.in_comprehension_scope = True
+        if node.parent is not None and isinstance(node.parent.node, ast.GeneratorExp):
+            ctx.function = None
+            if attr in ("ifs", "iter"):
+                ctx.can_await = True
+
+    @staticmethod
+    def _annotation_context(
+        ctx: Context, node: NodeRef, position: tuple[str, str]
+    ) -> bool:
+        generic = py312plus and _is_generic_annotation(node, position)
+        if generic or position in _type_scope_fields:
+            ctx.in_type_scope = True
+            ctx.in_async_context = ctx.can_await = False
+        if position in _return_annotations:
+            ctx.in_annotation_return_scope = True
+            ctx.in_async_context = False
+            if py314plus:
+                ctx.can_await = False
+        elif position == ("AnnAssign", "annotation"):
+            ctx.in_ann_assign_annotation = True
+            if py314plus:
+                ctx.in_async_context = ctx.can_await = False
+            elif ctx.in_function:
+                ctx.can_await = True
+
+        if ctx.in_class_not_function:
+            if position == ("TypeAlias", "value"):
+                ctx.in_type_alias_in_class = True
+            # A non-generic argument annotation resets the inherited restriction.
+            if generic or position == ("arg", "annotation"):
+                ctx.in_typed_func_annotation_in_class = generic
+
+        if annotation_scope(node, position, compiler_profile):
+            ctx.function = None
+            return True
+        return False
+
+    @staticmethod
+    def _target_context(ctx: Context, node: NodeRef, position: tuple[str, str]) -> None:
+        kind, attr = position
+        elements = attr == "elts" and kind in ("Tuple", "List")
+        # A starred slice is invalid for an annotated assignment without a
+        # value. Only tuple/list elements inherit that restriction.
+        if position == ("Subscript", "slice") and ctx.in_ann_assign_target:
+            ctx.in_ann_assign_subscript_slice = not ctx.ann_assign_has_value
+        elif not elements:
+            ctx.in_ann_assign_subscript_slice = False
+        ctx.in_ann_assign_target = position == ("AnnAssign", "target")
+        if ctx.in_ann_assign_target:
+            ctx.ann_assign_has_value = getattr(node.node, "value", None) is not None
+
+        if attr != "ctx" and not elements:
+            ctx.in_delete_target = position == ("Delete", "targets")
+            if kind != "Starred":
+                ctx.in_store_target = position in _store_targets
+
     def context_before(self, context: Context, child: NodeRef) -> Context:
         attr = child.parent_attr
-        # Load, Store and Del are leaves selected from the enclosing target
-        # flags. Generating them does not need a child context or a new scope.
         if attr == "ctx" and type(self) is StdGenerator:
             return context
 
         node = child.parent
         assert node is not None
-        index = child.parent_attr_index
-        node_type = type(node.node).__name__
-        position = (node_type, attr)
-        in_annotation_scope = annotation_scope(node, position, compiler_profile)
-        is_function_def = node_type in ("FunctionDef", "AsyncFunctionDef", "Lambda")
-        function_body = attr == "body" and is_function_def
-        class_body = position == ("ClassDef", "body")
-        scope_body = function_body or class_body
-        is_comprehension = node_type in comprehensions
-        comprehension_body = is_comprehension and attr != "generators"
-        comprehension_result = position in _comprehension_results
-        comprehension_iter = position == ("comprehension", "iter")
-        # A comprehension evaluates its first iterable in the surrounding scope.
-        inner_clause = node_type == "comprehension" and not (
-            comprehension_iter and node.parent_attr_index == 0
-        )
-        ann_assign_annotation = position == ("AnnAssign", "annotation")
-        return_annotation = position in _return_annotations
-        generic_annotation = py312plus and _is_generic_annotation(node, position)
-        type_scope = generic_annotation or position in _type_scope_fields
-
+        kind = type(node.node).__name__
+        position = (kind, attr)
         ctx = context.copy()
-        if function_body and node_type != "Lambda":
-            ctx.function = context.body_function
-        elif (
-            scope_body
-            or (node_type == "GeneratorExp" and comprehension_body)
-            or (
-                inner_clause
-                and node.parent is not None
-                and isinstance(node.parent.node, ast.GeneratorExp)
-            )
-            or in_annotation_scope
-        ):
-            ctx.function = None
+        if kind in ("FunctionDef", "AsyncFunctionDef", "Lambda", "ClassDef"):
+            self._definition_context(ctx, kind, attr)
+        elif kind in comprehensions:
+            self._comprehension_context(ctx, kind, attr)
+        elif kind == "comprehension":
+            self._clause_context(ctx, node, attr)
+        elif kind == "TypeAlias":
+            ctx.in_async_context = False
+        elif kind in ("Try", "TryStar"):
+            ctx.in_lazy_import = False
+            if position == ("TryStar", "handlers"):
+                ctx.in_loop = False
+                ctx.in_trystar_handler = True
+        elif attr == "body" and kind in ("For", "While", "AsyncFor"):
+            ctx.in_loop = True
 
-        if comprehension_iter:
-            ctx.in_comprehension_iter = True
-        if inner_clause:
-            ctx.in_comprehension_target = attr == "target"
-        elif comprehension_body or scope_body:
-            ctx.in_comprehension_target = False
+        in_annotation_scope = False
+        if kind in _annotation_owners:
+            in_annotation_scope = self._annotation_context(ctx, node, position)
 
         if py310plus and (
             position == ("match_case", "pattern")
-            or node_type == "MatchAs"
+            or kind == "MatchAs"
             or context.in_match_case_pattern
         ):
-            self._prepare_pattern_child(context, ctx, node, position, index)
-
-        # Generator expressions can await in the result and in inner clauses.
-        generator_exp_can_await = (
-            inner_clause
-            and node.parent is not None
-            and type(node.parent.node).__name__ == "GeneratorExp"
-            and (
-                attr == "ifs"
-                or (
-                    comprehension_iter
-                    and node.parent_attr_index is not None
-                    and node.parent_attr_index > 0
-                )
+            self._prepare_pattern_child(
+                context, ctx, node, position, child.parent_attr_index
             )
-        )
-        async_function_body = position == ("AsyncFunctionDef", "body")
-        if (
-            async_function_body
-            or position == ("GeneratorExp", "elt")
-            or generator_exp_can_await
-            or (ann_assign_annotation and not py314plus and context.in_function)
-        ):
-            ctx.can_await = True
-        elif (
-            type_scope
-            or scope_body
-            or (py314plus and (return_annotation or ann_assign_annotation))
-            # Before 3.11 an await inherited only from a generator expression
-            # cannot enter an eager comprehension's implicit function.
-            or (
-                context.can_await
-                and not context.in_async_context
-                and not context.in_ann_assign_annotation
-                and not context.in_comprehension_in_ann_assign_annotation
-                and not py311plus
-                and node_type in ("DictComp", "SetComp", "ListComp")
-            )
-        ):
-            ctx.can_await = False
-
-        if async_function_body:
-            ctx.in_async_context = True
-        elif (
-            type_scope
-            or return_annotation
-            or (py314plus and ann_assign_annotation)
-            or node_type in ("FunctionDef", "Lambda", "ClassDef", "TypeAlias")
-            or (not py311plus and is_comprehension)
-        ):
-            ctx.in_async_context = False
-
-        # Loop jumps cannot cross an except* handler or a new lexical scope.
-        if attr == "body" and node_type in ("For", "While", "AsyncFor"):
-            ctx.in_loop = True
-        elif scope_body or position == ("TryStar", "handlers"):
-            ctx.in_loop = False
-
-        if scope_body:
-            ctx.in_function = function_body
-            ctx.in_function_or_class = True
-            ctx.in_class_not_function = class_body
-        if position == ("TryStar", "handlers"):
-            ctx.in_trystar_handler = True
-        elif function_body:
-            ctx.in_trystar_handler = False
-
-        # Pattern expressions contain only attributes and numeric literals.
         if position in (("MatchValue", "value"), ("MatchMapping", "keys")):
             ctx.in_pattern_value = True
+        if position != ("Attribute", "value"):
+            ctx.in_match_class_cls = position == ("MatchClass", "cls")
 
-        # --- in_match_class_cls: inside MatchClass.cls (propagates through Attribute.value chain) ---
-        ctx.in_match_class_cls = (node_type == "MatchClass" and attr == "cls") or (
-            ctx.in_match_class_cls and node_type == "Attribute" and attr == "value"
-        )
-
-        if is_comprehension:
-            ctx.in_comprehension = True
-        elif scope_body:
-            ctx.in_comprehension = False
-        if comprehension_body or inner_clause:
-            ctx.in_comprehension_scope = True
-        elif scope_body:
-            ctx.in_comprehension_scope = False
-
-        if ann_assign_annotation:
-            ctx.in_ann_assign_annotation = True
-        elif comprehension_result or function_body:
-            ctx.in_ann_assign_annotation = False
-
-        if position == ("TypeAlias", "value") and ctx.in_class_not_function:
-            ctx.in_type_alias_in_class = True
-        elif is_function_def:
-            ctx.in_type_alias_in_class = False
-
-        # Python 3.12 restricts lambdas and comprehensions in generic
-        # annotations in a class. A non-generic argument annotation resets the
-        # inherited restriction, even when the class scope is unchanged.
-        if ctx.in_class_not_function and (
-            generic_annotation or position == ("arg", "annotation")
-        ):
-            ctx.in_typed_func_annotation_in_class = generic_annotation
-        elif comprehension_result or scope_body:
-            ctx.in_typed_func_annotation_in_class = False
-
-        ctx.in_ann_assign_target = position == ("AnnAssign", "target")
-        # Since the schema generates AnnAssign.value before AnnAssign.target,
-        # node.node.value is already set at this point.  Capture it so the
-        # subscript-slice check below can allow Starred when value is present.
-        if ctx.in_ann_assign_target:
-            ctx.ann_assign_has_value = getattr(node.node, "value", None) is not None
-
-        # --- in_ann_assign_subscript_slice: inside the slice of a Subscript that is
-        #     the AnnAssign.target.  Starred in a subscript slice is a SyntaxError on
-        #     py311+ ONLY when the AnnAssign has no value (e.g. `a[*x,]: T` is invalid
-        #     but `a[*x,]: T = v` compiles fine).  The flag is transparent through
-        #     Tuple.elts / List.elts within the slice, but is cleared when a nested
-        #     Subscript is encountered (that nested subscript is in Load context and its
-        #     slice can freely contain Starred). ---
-        if position == ("Subscript", "slice") and context.in_ann_assign_target:
-            # Restrict Starred only when the AnnAssign has no value.
-            ctx.in_ann_assign_subscript_slice = not context.ann_assign_has_value
-        elif (
-            context.in_ann_assign_subscript_slice
-            and node_type in ("Tuple", "List")
-            and attr == "elts"
-        ):
-            pass  # transparent through Tuple/List elts within the slice
-        else:
-            ctx.in_ann_assign_subscript_slice = False
-
-        # --- in_delete_target: inside Delete.targets, cleared once inside sub-expression ---
-        if node_type == "Delete" and attr == "targets":
-            ctx.in_delete_target = True
-        elif ctx.in_delete_target and not (
-            attr == "ctx" or (node_type in ("Tuple", "List") and attr == "elts")
-        ):
-            ctx.in_delete_target = False
-
-        if node_type in ("Try", "TryStar") or (
-            attr == "body"
-            and node_type in ("FunctionDef", "AsyncFunctionDef", "ClassDef")
-        ):
-            ctx.in_lazy_import = False
-
-        if type_scope:
-            ctx.in_type_scope = True
-        elif scope_body or position == ("GeneratorExp", "elt"):
-            ctx.in_type_scope = False
-
-        # Comprehension walruses can escape to the enclosing type scope.
-        if is_comprehension and (
-            context.in_type_scope or context.in_comprehension_in_type_scope
-        ):
-            ctx.in_comprehension_in_type_scope = True
-        elif scope_body:
-            ctx.in_comprehension_in_type_scope = False
-
-        # Since 3.14 eager comprehensions in an annotated assignment run in a
-        # non-async code object. Generator expressions have their own scope.
-        if is_comprehension and node_type != "GeneratorExp" and (
-            context.in_ann_assign_annotation
-            or context.in_comprehension_in_ann_assign_annotation
-        ):
-            ctx.in_comprehension_in_ann_assign_annotation = True
-        elif is_function_def or node_type in ("ClassDef", "GeneratorExp"):
-            ctx.in_comprehension_in_ann_assign_annotation = False
-
-        if return_annotation:
-            ctx.in_annotation_return_scope = True
-        elif comprehension_result or scope_body:
-            ctx.in_annotation_return_scope = False
-
-        # A new literal starts its own format-spec nesting count. Empty or
-        # literal-only specs remain valid at the replacement-field limit.
-        if node_type in ("JoinedStr", "TemplateStr") and not _is_format_spec(node):
+        # A new literal starts its own format-spec nesting count.
+        if kind in ("JoinedStr", "TemplateStr") and not _is_format_spec(node):
             ctx.fstring_format_depth = 0
-        if position in (
-            ("FormattedValue", "format_spec"),
-            ("Interpolation", "format_spec"),
-        ):
+        elif attr == "format_spec" and kind in ("FormattedValue", "Interpolation"):
             ctx.fstring_format_depth += 1
-
-        # --- fstring_value_depth: count FormattedValue.value ancestors ---
-        if position == ("FormattedValue", "value"):
+        elif position == ("FormattedValue", "value"):
             ctx.fstring_value_depth += 1
 
-        # --- in_store_target: transparent through Tuple/List/Starred ---
-        if position in (
-            ("For", "target"),
-            ("AsyncFor", "target"),
-            ("AnnAssign", "target"),
-            ("AugAssign", "target"),
-            ("Assign", "targets"),
-            ("withitem", "optional_vars"),
-            ("comprehension", "target"),
-            ("NamedExpr", "target"),
-            ("TypeAlias", "name"),
-        ):
-            ctx.in_store_target = True
-        elif attr != "ctx" and not (
-            ctx.in_store_target and node_type in ("Tuple", "List", "Starred")
-        ):
-            ctx.in_store_target = False
-
+        self._target_context(ctx, node, position)
         if not _blocks.before(context, ctx, node, position, in_annotation_scope):
             raise Invalid("Compiler block limit exceeded")
         return ctx
