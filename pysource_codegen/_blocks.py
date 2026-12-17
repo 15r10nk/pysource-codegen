@@ -191,23 +191,22 @@ def _prepare_scope(name: str, context: Context) -> None:
 
 
 def prepare(node: NodeRef, name: str, context: Context, attr_length) -> bool:
-    minimum = _MINIMUM_BLOCKS.get(name)
-    if minimum is None:
-        if name in _CLEANUP_NODES:
-            return _cleanup(name, context, apply=True)
+    if name in _CLEANUP_NODES:
+        return _cleanup(name, context, apply=True)
+
+    cost = _MINIMUM_BLOCKS.get(name)
+    if cost is None:
         _prepare_scope(name, context)
         return True
 
-    if not context.blocks.require(minimum):
-        return False
     if name in ("With", "AsyncWith"):
         length = attr_length(node, "items", context)
-        return context.blocks.require(BlockCost(length, length))
-    if name == "TryStar" and attr_length(node, "finalbody", context):
+        cost = BlockCost(length, length)
+    elif name == "TryStar" and attr_length(node, "finalbody", context):
         # Reserve the mandatory except* handler and finally together before a
         # yield in finally can add cleanup costs to the surrounding function.
-        return context.blocks.require(BlockCost(3, 3))
-    return True
+        cost = BlockCost(3, 3)
+    return context.blocks.require(cost)
 
 
 def enter_body(ctx: Context) -> None:
