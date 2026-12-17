@@ -1523,9 +1523,8 @@ class StdGenerator(AstGenerator):
             context.scope.walrus_targets.add(owner)
             return True
         if attr == "names" and isinstance(owner, (ast.Global, ast.Nonlocal)):
-            if not self.replay_names:
-                context.scope.has_pending_declarations = True
-                return True
+            context.scope.has_declarations = True
+            return not self.replay_names
         if attr == "body" and isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             enclosing = context.scope
 
@@ -1558,14 +1557,8 @@ class StdGenerator(AstGenerator):
                 self._reject_walrus_name,
                 allow_target_reads=py312plus,
             )
-        # A generated scope without declarations or child bodies has no
-        # declarations to complete and no child that needs its bindings.
-        if (
-            not self.replay_names
-            and not self.check_all_scopes
-            and not inherited.has_pending_declarations
-            and not inherited.bodies
-        ):
+        # Only declarations and nested bodies need the scope's bindings.
+        if not inherited.has_declarations and not inherited.bodies:
             return tree
 
         is_module_scope = owner is None
@@ -1579,7 +1572,7 @@ class StdGenerator(AstGenerator):
         # The compiler disallows function/class annotations of declared names
         # even when the annotation occurs after the declaration.
         annotated_names: set[str] = set()
-        if owner is not None and inherited.has_pending_declarations:
+        if owner is not None and inherited.has_declarations and not self.replay_names:
             pending = [tree]
             while pending:
                 current = pending.pop()

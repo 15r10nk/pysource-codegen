@@ -63,7 +63,7 @@ class DeferredScope:
     """Bodies to generate once this lexical scope's bindings are known."""
 
     bodies: list[Callable[[], None]] = field(default_factory=list)
-    has_pending_declarations: bool = False
+    has_declarations: bool = False
     walrus_targets: set[ast.Name] = field(default_factory=set)
     visible: frozenset[str] = frozenset()
 
