@@ -42,7 +42,8 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
     def visit_Name(self, node: ast.Name) -> ast.AST | list[ast.AST] | None:
         if isinstance(node.ctx, (ast.Store, ast.Del)):
             self.name_assigned(node.id)
-        else:
+        elif node.id != "__debug__":
+            # Python folds __debug__ loads before collecting symbol uses.
             self.used_names.add(node.id)
         return node
 
