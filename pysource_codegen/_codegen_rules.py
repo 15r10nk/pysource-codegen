@@ -1025,6 +1025,15 @@ class StdGenerator(AstGenerator):
             if py314plus:
                 ctx.can_await = False
             elif ctx.future_annotations:
+                # On 3.9 only simple names get postponed annotations at
+                # module and class scope, even with the future directive.
+                if (
+                    not py310plus
+                    and isinstance(node.node, ast.AnnAssign)
+                    and not node.node.simple
+                    and ctx.scope_kind != "function"
+                ):
+                    return
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = not py310plus
             elif (

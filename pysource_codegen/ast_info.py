@@ -53,7 +53,9 @@ _fields_first: dict[str, tuple[str, ...]] = {
     "TryStar": ("finalbody", "handlers", "body", "orelse"),
     **dict.fromkeys(comprehensions, ("generators",)),
     "comprehension": ("is_async",),
-    "AnnAssign": ("value",),  # Allows or forbids a starred subscript target.
+    # The value constrains starred targets. On 3.9 the target and simple
+    # flag also determine whether the annotation can be postponed.
+    "AnnAssign": ("value", "target", "simple") if sys.version_info < (3, 10) else ("value",),
     # Generic annotations need the already-selected type parameters.
     "FunctionDef": ("type_params",),
     "AsyncFunctionDef": ("type_params",),
