@@ -1510,17 +1510,18 @@ class StdGenerator(AstGenerator):
         _, attr = field.position
         owner = node.node
         if (
-            not self.replay_names
-            and attr == "id"
+            attr == "id"
             and isinstance(owner, ast.Name)
             and node.parent is not None
             and node.position == ("NamedExpr", "target")
             and context.in_comprehension_scope
         ):
+            context.scope.walrus_targets.add(owner)
+            if self.replay_names:
+                return False
             # Keep the partial tree printable for the template format-spec rule.
             # The name is not selected until its comprehension targets are known.
             owner.id = "_pending_walrus"
-            context.scope.walrus_targets.add(owner)
             return True
         if attr == "names" and isinstance(owner, (ast.Global, ast.Nonlocal)):
             context.scope.has_declarations = True
@@ -1549,10 +1550,10 @@ class StdGenerator(AstGenerator):
         owner: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | None = None,
     ) -> ast.AST:
         inherited = context.scope
-        if self.replay_names or self.check_all_scopes or inherited.walrus_targets:
+        if inherited.walrus_targets or self.check_all_scopes:
             resolve_walrus_targets(
                 tree,
-                inherited.walrus_targets,
+                set() if self.replay_names else inherited.walrus_targets,
                 self._choose_walrus_name,
                 allow_target_reads=py312plus,
             )
