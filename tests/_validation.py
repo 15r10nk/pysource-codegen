@@ -125,6 +125,42 @@ def _roundtrips(
     return equal_ast(ast.parse(unparse(normalized)), normalized, add_detail)
 
 
+def _valid_nodes(tree: ast.Module, add_detail: Callable[..., None]) -> bool:
+    pending: list[ast.AST] = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.BoolOp) and len(node.values) < 2:
+            return False
+        if (
+            sys.version_info >= (3, 14)
+            and isinstance(node, ast.AnnAssign)
+            and not node.simple
+        ):
+            # CPython can omit validation of an unevaluated annotation.
+            # Check the same annotation in an evaluated position too.
+            annotation = ast.Module(
+                body=[
+                    ast.AnnAssign(
+                        target=ast.Name(id="a", ctx=ast.Store()),
+                        annotation=copy.deepcopy(node.annotation),
+                        value=ast.Constant(value=None),
+                        simple=1,
+                    )
+                ],
+                type_ignores=[],
+            )
+            if not is_valid_python(annotation, add_detail):
+                add_detail("cannot compile annotation", node.annotation)
+                return False
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FormattedValue) and not isinstance(
+                node, ast.JoinedStr
+            ):
+                return False
+            pending.append(child)
+    return True
+
+
 def is_valid_python(
     tree: ast.Module,
     add_detail: Callable[..., None] = lambda *items: None,
@@ -140,39 +176,11 @@ def is_valid_python(
             # Parse before compiling raw ASTs: malformed trees can crash older
             # CPython compilers instead of raising a Python exception.
             source = unparse(tree)
-            if not _roundtrips(tree, source, add_detail):
-                return False
-
-            if sys.version_info >= (3, 14):
-                for node in ast.walk(tree):
-                    if isinstance(node, ast.AnnAssign) and not node.simple:
-                        # CPython can omit validation of an unevaluated annotation.
-                        # Check the same annotation in an evaluated position too.
-                        annotation = ast.Module(
-                            body=[
-                                ast.AnnAssign(
-                                    target=ast.Name(id="a", ctx=ast.Store()),
-                                    annotation=copy.deepcopy(node.annotation),
-                                    value=ast.Constant(value=None),
-                                    simple=1,
-                                )
-                            ],
-                            type_ignores=[],
-                        )
-                        if not is_valid_python(annotation, add_detail):
-                            add_detail("cannot compile annotation", node.annotation)
-                            return False
-
-            for node in ast.walk(tree):
-                if isinstance(node, ast.BoolOp) and len(node.values) < 2:
-                    return False
-                if not isinstance(node, ast.JoinedStr) and any(
-                    isinstance(child, ast.FormattedValue)
-                    for child in ast.iter_child_nodes(node)
-                ):
-                    return False
-            return _compile_python(source, tree, add_detail)
+            return (
+                _roundtrips(tree, source, add_detail)
+                and _valid_nodes(tree, add_detail)
+                and _compile_python(source, tree, add_detail)
+            )
     except Exception as error:
         add_detail(type(error).__name__ + ":", error)
         return False
-    return True
