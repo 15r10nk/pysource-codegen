@@ -57,13 +57,22 @@ class AstChecker(StdGenerator):
     def choose_list_length(
         self,
         node: NodeRef,
-        attr: str,
+        attrs: tuple[str, ...],
         context: Context,
         stop: bool,
         minimum: int,
         maximum: int | None,
     ) -> int:
-        return len(getattr(node.target, attr))
+        length = None
+        for attr in attrs:
+            values = getattr(node.target, attr)
+            if not isinstance(values, list):
+                raise Invalid("Expected an AST list field")
+            if length is not None and len(values) != length:
+                raise Invalid("Linked fields must have the same length")
+            length = len(values)
+        assert length is not None
+        return length
 
     def choose_placement(self, child: NodeRef, context: Context) -> Placement:
         placement = Placement.NONE if child.target is None else Placement.CHILD

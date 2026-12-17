@@ -99,7 +99,7 @@ Abstract base class for generation.  Subclasses override hooks:
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
 | `prepare_optional_child(child, context)` | Record an optional child decision before generating its contents |
 | `choose_placement(child, context)` | Sample an allowed placement or replay the input choice |
-| `choose_list_length(node, attr, context, stop, minimum, maximum)` | Sample a list length or read it from the target during replay. The shared traversal checks bounds and caches one length per linked group. |
+| `choose_list_length(node, attrs, context, stop, minimum, maximum)` | Sample a list length or read it from the target during replay. The shared traversal checks bounds and caches one length per linked group. |
 
 For unions, `generate_impl` resolves the type through `choose_child_type` before
 dispatching to the concrete node or builtin value. A union and its selected
@@ -223,7 +223,7 @@ The production subclass.  Contains all the rules that make the generated code co
 A deterministic checker built on top of `StdGenerator`.  Given an existing `tree`, it "generates" by always choosing the same node as the target tree, then checks that the result equals the target.  This verifies that the tree satisfies all `StdGenerator` rules without randomness:
 
 - `choose_child_type` checks the target type against the union and `child_allowed`, raising `Invalid` if either check fails.
-- `choose_list_length` reads lengths directly from the target tree. Replay uses the shared length for linked fields and the final comparison checks that all target fields match it.
+- `choose_list_length` checks that every field in a group is a list of the same length before replaying its children.
 - `choose_placement` checks whether the target field is actually `None` and validates that decision against the shared `allowed_placements` rules.
 - `_choose_match_names` reads capture allocations from the target; the inherited `_split_required_match_names` validates them using the same bounds as random generation.
 - `generate_BuiltinNodeType` checks the builtin type and any shared

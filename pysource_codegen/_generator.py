@@ -320,12 +320,13 @@ class AstGenerator:
     def choose_list_length(
         self,
         node: NodeRef,
-        attr: str,
+        attrs: tuple[str, ...],
         context: Context,
         stop: bool,
         minimum: int,
         maximum: int | None,
     ) -> int:
+        attr = attrs[0]
         if isinstance(node.node, ast.arguments) and attr == "defaults":
             # Keep every number of trailing positional defaults equally likely.
             assert maximum is not None
@@ -387,16 +388,15 @@ class AstGenerator:
             if lengths is None:
                 lengths = {}
 
-            # Linked fields use one length even when a different member is
-            # visited first. Replay compares all fields with the original tree.
-            if attr in info.linked_fields:
-                attr = info.linked_fields[0]
+            # Linked fields share one decision, regardless of traversal order.
+            attrs = info.linked_fields if attr in info.linked_fields else (attr,)
+            attr = attrs[0]
             if attr not in lengths:
                 minimum, maximum = self.attr_length_bounds(node, attr, context)
                 if maximum is not None and maximum < minimum:
                     raise Invalid("No allowed list length")
                 length = self.choose_list_length(
-                    node, attr, context, stop, minimum, maximum
+                    node, attrs, context, stop, minimum, maximum
                 )
                 if length < minimum or (maximum is not None and length > maximum):
                     raise Invalid(f"Invalid list length for {info.ast_type.__name__}.{attr}")
