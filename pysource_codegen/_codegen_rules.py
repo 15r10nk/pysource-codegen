@@ -1395,6 +1395,10 @@ class StdGenerator(AstGenerator):
                 if value in used_names:
                     raise Invalid("Duplicate parameter, keyword or pattern attribute")
                 used_names.add(value)
+        # A declaration may precede an annotation of the same name.
+        if attr == "simple" and value and isinstance(parent, ast.AnnAssign):
+            if isinstance(parent.target, ast.Name):
+                context.scope.annotated_names.add(parent.target.id)
         if py313plus and attr == "type_params" and value.default_value is not None:
             context.type_parameters.default_seen = True
         if attr == "level" and isinstance(parent, ast.ImportFrom):
@@ -1592,28 +1596,11 @@ class StdGenerator(AstGenerator):
             else set()
         )
         type_params = frozenset(param.name for param in getattr(owner, "type_params", ()))
-        # The compiler disallows function/class annotations of declared names
-        # even when the annotation occurs after the declaration.
-        annotated_names: set[str] = set()
-        if owner is not None and inherited.has_declarations and not self.replay_names:
-            pending = [tree]
-            while pending:
-                current = pending.pop()
-                if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    continue
-                if (
-                    isinstance(current, ast.AnnAssign)
-                    and current.simple
-                    and isinstance(current.target, ast.Name)
-                ):
-                    annotated_names.add(current.target.id)
-                pending.extend(ast.iter_child_nodes(current))
-
         declarations = ScopeDeclarations(
             parameters=parameters,
             visible=inherited.visible,
             type_parameters=type_params,
-            annotated_names=annotated_names,
+            annotated_names=inherited.annotated_names if owner is not None else set(),
             is_module_scope=owner is None,
             future_annotations=context.future_annotations,
             choose_names=self._choose_declaration_names,

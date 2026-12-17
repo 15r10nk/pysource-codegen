@@ -64,6 +64,7 @@ class DeferredScope:
 
     bodies: list[Callable[[], None]] = field(default_factory=list)
     has_declarations: bool = False
+    annotated_names: set[str] = field(default_factory=set)
     walrus_targets: set[ast.Name] = field(default_factory=set)
     visible: frozenset[str] = frozenset()
 
