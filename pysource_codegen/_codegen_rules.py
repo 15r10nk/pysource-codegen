@@ -21,6 +21,7 @@ from ._scopes import resolve_walrus_targets
 from ._limits import compiler_profile
 from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
+from ._limits import format_spec_braces
 from ._limits import format_spec_trailing_empty_text
 from ._limits import template_not_equal_parser_bug
 from ._utils import arguments
@@ -690,10 +691,14 @@ class StdGenerator(AstGenerator):
                 and index > 0
                 and isinstance(text.node.values[index - 1], ast.FormattedValue)
             )
+            allow_escapes = py312plus or context.fstring_value_depth == 0
+            forbid_braces = _is_format_spec(text) and not (
+                format_spec_braces and allow_escapes
+            )
             return StringValues(
                 nonempty=not empty_tail,
-                forbidden_characters="{}" if _is_format_spec(text) else "",
-                allow_escapes=py312plus or context.fstring_value_depth == 0,
+                forbidden_characters="{}" if forbid_braces else "",
+                allow_escapes=allow_escapes,
             )
         if (
             position == ("Constant", "value")

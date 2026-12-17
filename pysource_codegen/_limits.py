@@ -4,6 +4,20 @@ import subprocess
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from ._utils import unparse
+
+
+def supports_format_spec_braces() -> bool:
+    # Literal braces in format specs need escapes, even when doubled.
+    tree = ast.parse(r'f"{x:\x7b\x7d}"')
+    try:
+        return ast.dump(ast.parse(unparse(tree))) == ast.dump(tree)
+    except (SyntaxError, ValueError):
+        return False
+
+
+format_spec_braces = supports_format_spec_braces()
+
 
 def has_template_not_equal_parser_bug() -> bool:
     if sys.version_info < (3, 14):

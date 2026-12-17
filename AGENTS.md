@@ -121,7 +121,7 @@ Generation then dispatches to:
 `generate(rand)` and asserts `accepts(value)` on the result; the checker only calls
 `accepts`. Domain selection resolves AST context first, keeping value classes
 independent of `NodeRef` and scope state. `StringValues` handles nonempty string
-parts of f-strings/templates, forbidden format-spec braces and the existing
+parts of f-strings/templates, support for escaped format-spec braces and the existing
 pre-3.12 escape policy. Its checker accepts arbitrary matching strings, not just
 the sampling alphabet. Probe generation can skip a domain and use the legacy
 leaf generator without running the consistency assertion. Shared node-choice
