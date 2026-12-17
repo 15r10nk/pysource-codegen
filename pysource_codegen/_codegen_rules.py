@@ -1187,6 +1187,12 @@ class StdGenerator(AstGenerator):
         if attr == "simple" and value and isinstance(parent, ast.AnnAssign):
             if isinstance(parent.target, ast.Name):
                 context.scope.annotated_names.add(parent.target.id)
+            if py314plus and context.scope_kind != "function":
+                self._defer_annotation_text(context, parent.annotation)
+        if value is not None and (
+            attr == "returns" or child.position == ("arg", "annotation")
+        ):
+            self._defer_annotation_text(context, value)
         if py313plus and attr == "type_params" and value.default_value is not None:
             context.type_parameters.default_seen = True
         if attr == "level" and isinstance(parent, ast.ImportFrom):
@@ -1258,6 +1264,17 @@ class StdGenerator(AstGenerator):
     def _choose_declaration_names(self, names: Sequence[str]) -> list[str]:
         return self.rand.sample(names, self.rand.randint(1, min(len(names), 6)))
 
+    def _defer_annotation_text(self, context: Context, annotation: ast.expr) -> None:
+        # CPython stringifies postponed annotations with its C unparser.
+        # In 3.14 and 3.15 it expects a string even when str=None is legal
+        # elsewhere. Local and non-simple assignments are never stringified.
+        if sys.version_info >= (3, 14) and context.future_annotations:
+            for node in ast.walk(annotation):
+                if isinstance(node, ast.Interpolation) and node.str is None:
+                    if self.replay_names:
+                        raise Invalid("Postponed annotation needs interpolation text")
+                    context.scope.annotation_text.append(node)
+
     def _choose_walrus_name(self, allowed: Callable[[str], bool]) -> str:
         # Keep the ordinary identifier pool when possible, extending it when
         # every usual name is taken by iteration targets.
@@ -1317,6 +1334,10 @@ class StdGenerator(AstGenerator):
                 self._choose_walrus_name,
                 allow_target_reads=py312plus,
             )
+        if sys.version_info >= (3, 14):
+            # A nested lambda may contain a deferred walrus target.
+            for interpolation in inherited.annotation_text:
+                interpolation.str = f"({unparse(interpolation.value)})"
         if not inherited.has_declarations and not inherited.bodies:
             return tree
 
