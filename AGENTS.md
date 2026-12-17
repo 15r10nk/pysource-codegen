@@ -272,8 +272,8 @@ sample's origin, not its expected validity: the same sample may be valid on one
 Python version and invalid on another.
 
 `is_valid_python` requires the original AST and its generated source to compile,
-and a normalized `unparse`/`parse` round-trip to preserve the AST. Existing quote,
-type-ignore, and template-text normalizations remain part of this definition.
+and a normalized `unparse`/`parse` round-trip to preserve the AST. Only type ignores
+and template text are normalized. String and bytes values must match exactly.
 Represented Python programs are never executed. AST fixtures are evaluated only
 to construct their trees.
 

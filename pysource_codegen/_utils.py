@@ -3,6 +3,9 @@ from __future__ import annotations
 import ast
 import sys
 import typing
+from typing import Callable, Iterator, List, Union
+
+from ast_decompiler import decompile as unparse
 
 __all__ = [
     "ast_dump",
@@ -13,20 +16,11 @@ __all__ = [
     "interpolation_text_matches",
     "unparse",
 ]
-from typing import Callable, Iterator, List, Union
 
 # Recursive value type used in AST comparisons: can be an AST node, a list of
 # values, or a primitive leaf value. We use a forward reference for the list
 # element type so the alias can be recursive.
 Value = Union[ast.AST, List["Value"], str, int, float, bytes, bool, None]
-
-# Prefer the sibling checkout used for local development.
-# It provides better fidelity for round-tripping certain AST constructs than ast.unparse().
-unparse: Callable[[ast.AST], str]
-try:
-    from ast_decompiler import decompile as unparse
-except ImportError:
-    unparse = ast.unparse
 
 
 def interpolation_text_matches(node: ast.AST) -> bool:

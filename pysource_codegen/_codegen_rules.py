@@ -24,7 +24,6 @@ from ._scopes import resolve_walrus_targets
 from ._limits import compiler_profile
 from ._limits import f_string_expr_limit
 from ._limits import f_string_format_limit
-from ._limits import format_spec_braces
 from ._limits import format_spec_trailing_empty_text
 from ._limits import template_not_equal_parser_bug
 from ._utils import arguments
@@ -583,7 +582,7 @@ class StdGenerator(AstGenerator):
             allow_escapes = py312plus or context.fstring_value_depth == 0
             return StringValues(
                 nonempty=not empty_tail,
-                allow_braces=not in_spec or (format_spec_braces and allow_escapes),
+                allow_braces=not in_spec or allow_escapes,
                 allow_escapes=allow_escapes,
             )
         if not py312plus and context.fstring_value_depth > 0:

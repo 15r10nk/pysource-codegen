@@ -17,6 +17,15 @@ It is general useful to test tools like formatters, linters or anything which op
 pip install pysource-codegen
 ```
 
+For a standalone checkout of this branch, install the same decompiler revision
+as the test and benchmark suites. It supports template strings and preserves
+literal braces in format specifications. The Playground workspace uses its
+local checkout.
+
+```bash
+pip install -e . "ast-decompiler @ git+https://github.com/15r10nk/ast_decompiler.git@afc707f6a46e50e85a51aafdf4cb8394f5417735"
+```
+
 ## Usage:
 
 The tool can be used over the CLI:

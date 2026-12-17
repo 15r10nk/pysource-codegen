@@ -77,7 +77,4 @@ def generate(
     root_node: str = "Module",
 ) -> str:
     tree = _generate_ast(seed, node_limit, depth_limit, root_node, StdGenerator)
-    if unparse is ast.unparse:
-        # The stdlib unparser looks up type comments by line number.
-        ast.fix_missing_locations(tree)
     return unparse(tree)

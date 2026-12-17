@@ -81,15 +81,10 @@ def _copy_tree(tree: ast.Module) -> ast.Module:
 
 
 def _normalize_roundtrip(tree: ast.Module) -> None:
-    """Normalize quote spelling and template text in place."""
+    """Normalize type ignores and template text in place."""
     for node in ast.walk(tree):
         if hasattr(node, "type_ignores"):
             node.type_ignores = []
-        if isinstance(node, ast.Constant):
-            if isinstance(node.value, str):
-                node.value = node.value.replace("'", "_").replace('"', "_")
-            elif isinstance(node.value, bytes):
-                node.value = node.value.replace(b"'", b"_").replace(b'"', b"_")
     if sys.version_info >= (3, 14):
         for node in walk_childs_first(tree):
             if isinstance(node, ast.Interpolation):

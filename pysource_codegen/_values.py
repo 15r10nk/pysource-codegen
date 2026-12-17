@@ -45,11 +45,22 @@ class FiniteValues(Generic[T]):
         return False
 
 
+def _escape_free(text: str) -> bool:
+    # Before PEP 701, replacement fields cannot contain backslashes.
+    # Tabs can appear literally, but NUL and carriage returns need escapes.
+    # At least one delimiter must remain available for the outer f-string.
+    return (
+        "\\" not in text
+        and "\0" not in text
+        and "\r" not in text
+        and ("'''" not in text or '"""' not in text)
+    )
+
+
 @dataclass(frozen=True)
 class StringValues:
     nonempty: bool = False
     allow_braces: bool = True
-    # Preserve the legacy restriction on repr() inside pre-3.12 f-strings.
     allow_escapes: bool = True
 
     def generate(self, rand: Random) -> str:
@@ -59,6 +70,8 @@ class StringValues:
         if self.allow_escapes:
             # Quotes can require escaping in concatenated text, too.
             alphabet += "\\\n\t'\""
+        else:
+            alphabet += "\t"
         length = rand.randint(1 if self.nonempty else 0, 20)
         return "".join(rand.choices(alphabet, k=length))
 
@@ -67,7 +80,7 @@ class StringValues:
             isinstance(value, str)
             and (not self.nonempty or bool(value))
             and (self.allow_braces or ("{" not in value and "}" not in value))
-            and (self.allow_escapes or "\\" not in repr(value))
+            and (self.allow_escapes or _escape_free(value))
         )
 
 
@@ -96,21 +109,26 @@ def sample_constant(
 
 @dataclass(frozen=True)
 class EscapeFreeConstants:
-    """Expression constants whose repr needs no pre-PEP-701 f-string escape."""
+    """Constants inside pre-PEP-701 replacement fields."""
 
     # A single f-string can use triple quotes around a multiline literal.
     # Nested f-strings already consume the remaining compatible quotes.
     allow_newlines: bool = False
 
     def generate(self, rand: Random) -> str | int | float | bytes | bool | None:
+        newline = "\n" if self.allow_newlines else ""
         return sample_constant(
-            rand, (b"some bytes", "some text", b"", "\n" if self.allow_newlines else "")
+            rand, (b"some bytes", "some text", b"", newline, "\t", b"\t")
         )
 
     def accepts(self, value: object) -> bool:
-        if self.allow_newlines and isinstance(value, str):
-            value = value.replace("\n", "")
-        return not isinstance(value, (str, bytes)) or "\\" not in repr(value)
+        if isinstance(value, bytes):
+            if not value.isascii():
+                return False
+            value = value.decode("ascii")
+        if isinstance(value, str):
+            return _escape_free(value) and (self.allow_newlines or "\n" not in value)
+        return True
 
 
 PatternKind = Literal["real", "imaginary", "number", "literal", "key"]
