@@ -121,9 +121,7 @@ class ComprehensionBudget:
     last_loop: BlockBudget | None = None
 
 
-def _cleanup_costs(
-    node: NodeRef, name: str, context: Context
-) -> dict[BlockBudget, BlockCost]:
+def _cleanup_costs(name: str, context: Context) -> dict[BlockBudget, BlockCost]:
     if name in ("Yield", "YieldFrom", "Await"):
         root = context.blocks.root
         return {root: root.generator_cost}
@@ -134,37 +132,25 @@ def _cleanup_costs(
     costs = {}
     if plan.class_cleanup is not None:
         costs[plan.class_cleanup] = profile.class_comprehension
-    if context.expr_context == "Store":
-        ref = node
-        while ref.parent is not None:
-            signature = ref.position
-            if signature == ("comprehension", "target"):
-                # Older compilers save nested bindings in enclosing inlined
-                # comprehensions too, including those with empty targets.
-                while plan is not None and plan.inline:
-                    costs[plan.inner] = costs.get(plan.inner, BlockCost()).maximum(
-                        profile.inline_comprehension
-                    )
-                    if not profile.nested_comprehension_bindings:
-                        break
-                    plan = plan.enclosing
+    if context.in_comprehension_target and context.expr_context == "Store":
+        # Older compilers save nested bindings in enclosing inlined
+        # comprehensions too, including those with empty targets.
+        while plan is not None and plan.inline:
+            costs[plan.inner] = costs.get(plan.inner, BlockCost()).maximum(
+                profile.inline_comprehension
+            )
+            if not profile.nested_comprehension_bindings:
                 break
-            if signature not in (
-                ("Tuple", "elts"),
-                ("List", "elts"),
-                ("Starred", "value"),
-            ):
-                break
-            ref = ref.parent
+            plan = plan.enclosing
     return costs
 
 
-def allowed(node: NodeRef, name: str, context: Context) -> bool:
+def allowed(name: str, context: Context) -> bool:
     minimum = _MINIMUM_BLOCKS.get(name)
     if minimum is not None and not context.blocks.fits(minimum):
         return False
     return name not in _CLEANUP_NODES or _reserve_cleanup(
-        _cleanup_costs(node, name, context)
+        _cleanup_costs(name, context)
     )
 
 
@@ -211,7 +197,7 @@ def prepare(node: NodeRef, name: str, context: Context, attr_length) -> bool:
     minimum = _MINIMUM_BLOCKS.get(name)
     if minimum is None:
         if name in _CLEANUP_NODES:
-            return _reserve_cleanup(_cleanup_costs(node, name, context), apply=True)
+            return _reserve_cleanup(_cleanup_costs(name, context), apply=True)
         _prepare_scope(name, context)
         return True
 

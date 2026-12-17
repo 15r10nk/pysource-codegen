@@ -680,9 +680,7 @@ class StdGenerator(AstGenerator):
         par = node.parent
         assert par is not None
 
-        if child_name in _blocks.CHECK_NODES and not _blocks.allowed(
-            node, child_name, context
-        ):
+        if child_name in _blocks.CHECK_NODES and not _blocks.allowed(child_name, context):
             raise Invalid("Compiler block limit exceeded")
         if child_name in ("Break", "Continue") and not context.in_loop:
             raise Invalid
