@@ -46,17 +46,6 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             self.used_names.add(node.id)
         return node
 
-    if sys.version_info >= (3, 10):
-
-        def visit_MatchAs(
-            self, node: ast.MatchAs
-        ) -> ast.AST | list[ast.AST] | None:
-            if node.pattern:
-                self.visit(node.pattern)
-            if node.name is not None:
-                self.name_assigned(node.name)
-            return node
-
     def search_walrus(self, node: ast.AST) -> None:
         # Comprehension walruses mark module names global, without
         # preventing a subsequent global declaration there.
@@ -169,21 +158,22 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             self.visit(node.name)
             return node
 
-    # pattern matching
     if sys.version_info >= (3, 10):
+
+        def visit_MatchAs(self, node: ast.MatchAs | ast.MatchStar) -> ast.AST:
+            if isinstance(node, ast.MatchAs) and node.pattern is not None:
+                self.visit(node.pattern)
+            if node.name is not None:
+                self.name_assigned(node.name)
+            return node
+
+        visit_MatchStar = visit_MatchAs
 
         def visit_MatchMapping(
             self, node: ast.MatchMapping
         ) -> ast.AST | list[ast.AST] | None:
             if node.rest is not None:
                 self.name_assigned(node.rest)
-            return self.generic_visit(node)
-
-    if sys.version_info >= (3, 10):
-
-        def visit_MatchStar(self, node: ast.MatchStar):
-            if node.name:
-                self.name_assigned(node.name)
             return self.generic_visit(node)
 
     def visit_ExceptHandler(
