@@ -9,7 +9,7 @@ from typing import Callable
 from typing import ClassVar
 
 from . import _blocks
-from .ast_info import comprehensions
+from .ast_info import comprehensions, deferred_definitions
 from ._declarations import ScopeDeclarations
 from ._values import available_identifiers
 from ._values import identifier_pool
@@ -278,14 +278,11 @@ else:
     JoinedStrOrTemplateStr = (ast.JoinedStr,)
 
 
-_deferred_definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-
-
 def _scope_statement(node: NodeRef) -> ast.AST:
     """Find the statement in the current module, function or class body."""
     while node.parent is not None:
         if node.position[1] == "body" and isinstance(
-            node.parent.node, (ast.Module, _deferred_definitions)
+            node.parent.node, (ast.Module, deferred_definitions)
         ):
             break
         node = node.parent
@@ -1260,28 +1257,22 @@ class StdGenerator(AstGenerator):
         depth: int,
     ) -> bool:
         _, attr = field.position
-        owner = node.node
-        if (
-            attr == "id"
-            and isinstance(owner, ast.Name)
-            and node.parent is not None
-            and node.position == ("NamedExpr", "target")
-            and context.in_comprehension_scope
-        ):
-            context.scope.walrus_targets[owner] = _scope_statement(node)
-            if self.replay_names:
-                return False
-            # Keep the partial tree printable for the template format-spec rule.
-            # The name is not selected until its comprehension targets are known.
-            owner.id = "_pending_walrus"
-            return True
-        if attr == "names" and isinstance(owner, (ast.Global, ast.Nonlocal)):
-            context.scope.has_declarations = True
-            return not self.replay_names
-        if attr == "body" and isinstance(owner, _deferred_definitions):
+        if attr == "body":
             context.scope.bodies.append((node, field, context, depth))
             return True
-        return False
+        if attr == "names":
+            context.scope.has_declarations = True
+            return not self.replay_names
+
+        assert attr == "id" and isinstance(node.node, ast.Name)
+        if node.position != ("NamedExpr", "target") or not context.in_comprehension_scope:
+            return False
+        context.scope.walrus_targets[node.node] = _scope_statement(node)
+        if self.replay_names:
+            return False
+        # Keep the partial tree printable for the template format-spec rule.
+        node.node.id = "_pending_walrus"
+        return True
 
     def finish_generation(self, result: ast.AST, context: Context) -> ast.AST:
         return self._finish_scope(result, context)
@@ -1322,7 +1313,7 @@ class StdGenerator(AstGenerator):
         # Nested bodies inherit the completed bindings of this scope.
         for node, field, enclosing, depth in inherited.bodies:
             definition = node.node
-            assert isinstance(definition, _deferred_definitions)
+            assert isinstance(definition, deferred_definitions)
             body_context = enclosing.copy()
             body_context.scope = DeferredScope(visible=inherited.visible)
             self.generate_field(node, field, body_context, depth)

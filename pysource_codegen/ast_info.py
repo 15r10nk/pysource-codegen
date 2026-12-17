@@ -22,6 +22,13 @@ _linked_list_fields: dict[str, tuple[str, ...]] = {
     "Dict": ("keys", "values"),
 }
 
+deferred_definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_deferrable = {(cls.__name__, "body") for cls in deferred_definitions} | {
+    ("Name", "id"),
+    ("Global", "names"),
+    ("Nonlocal", "names"),
+}
+
 _fields_first: dict[str, tuple[str, ...]] = {
     "match_case": ("guard", "pattern", "body"),
     "alias": ("asname",),
@@ -53,6 +60,7 @@ def _read_fields(node: NodeType, fields_text: str) -> None:
             get_info(field_type.rstrip("*?")),
             optional=nullable or "?" in field_type,
             repeated="*" in field_type,
+            deferrable=position in _deferrable,
         )
 
     for name in _fields_first.get(node.name, ()):

@@ -14,6 +14,7 @@ class Field:
     info: TypeInfo
     optional: bool
     repeated: bool
+    deferrable: bool = False
 
 
 @dataclass(eq=False)

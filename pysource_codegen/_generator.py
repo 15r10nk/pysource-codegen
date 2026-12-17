@@ -303,7 +303,7 @@ class AstGenerator:
         context: Context,
         depth: int,
     ) -> bool:
-        """Return True if the field will be completed later."""
+        """For a deferrable field, return True if it will be completed later."""
         return False
 
     def choose_list_length(
@@ -502,5 +502,5 @@ class AstGenerator:
         node.lengths = {}
         self.prepare_node(node, context)
         for field in info.fields:
-            if not self.defer_field(node, field, context, depth):
+            if not field.deferrable or not self.defer_field(node, field, context, depth):
                 self.generate_field(node, field, context, depth)
