@@ -284,9 +284,6 @@ class AstGenerator:
             return 0, len(node.node.posonlyargs) + len(node.node.args)
         return self.min_attr_length(type(node.node).__name__, attr_name), None
 
-    def none_allowed(self, child: NodeRef) -> bool:
-        return True
-
     def use(self, condition: bool = True) -> bool:
         return True
 
@@ -363,9 +360,7 @@ class AstGenerator:
         self, child: NodeRef, context: Context
     ) -> tuple[Placement, ...]:
         """Return the allowed placements for an optional field."""
-        if self.none_allowed(child):
-            return (Placement.CHILD, Placement.NONE)
-        return (Placement.CHILD,)
+        return (Placement.CHILD, Placement.NONE)
 
     def _should_place_none(self, child: NodeRef, context: Context) -> bool:
         placements = self.allowed_placements(child, context)

@@ -531,7 +531,6 @@ class StdGenerator(AstGenerator):
     def allowed_placements(
         self, child: NodeRef, context: Context
     ) -> tuple[Placement, ...]:
-        placements = super().allowed_placements(child, context)
         assert child.parent is not None
         parent = child.parent.node
         position = child.position
@@ -604,24 +603,33 @@ class StdGenerator(AstGenerator):
             and not _blocks.handler_name_allowed(context)
         ):
             return (Placement.NONE,)
-        remaining = self._remaining_pattern_names(context)
-        if position in _match_bindings:
-            if remaining:
+        if position == ("ExceptHandler", "type"):
+            handler = child.parent
+            if handler.position == ("TryStar", "handlers"):
                 return (Placement.CHILD,)
-            if Placement.NONE not in placements:
+            if handler.position == ("Try", "handlers"):
+                assert handler.parent is not None
+                assert handler.parent.field_length is not None
+                if handler.parent_attr_index != handler.parent.field_length - 1:
+                    return (Placement.CHILD,)
+        if position in _match_bindings:
+            if self._remaining_pattern_names(context):
+                return (Placement.CHILD,)
+            if position == ("MatchAs", "name") and getattr(parent, "pattern") is not None:
                 raise Invalid("A capture name is required after a nested pattern")
             return (Placement.NONE,)
         if position == ("MatchAs", "pattern"):
             if not context.allow_irrefutable_pattern and self.use():
                 return (Placement.CHILD,)
-            if remaining or self._match_or_slot_has_later_alternatives(
-                child.parent, context
+            if (
+                self._remaining_pattern_names(context)
+                or self._match_or_slot_has_later_alternatives(child.parent, context)
             ):
                 return (Placement.CHILD,)
             # Without an enclosing capture name only a wildcard is possible.
             if not context.match_as_has_name:
                 return (Placement.NONE,)
-        return placements
+        return super().allowed_placements(child, context)
 
     def builtin_values(
         self, child: NodeRef, context: Context
@@ -1679,30 +1687,6 @@ class StdGenerator(AstGenerator):
                     block_maximum if maximum is None else min(maximum, block_maximum)
                 )
         return minimum, maximum
-
-    def none_allowed(self, child: NodeRef) -> bool:
-        if (
-            sys.version_info >= (3, 10)
-            and child.position == ("MatchAs", "name")
-            and child.parent is not None
-            and isinstance(child.parent.node, ast.MatchAs)
-            and child.parent.node.pattern is not None
-        ):
-            return False
-        if (
-            child.position == ("ExceptHandler", "type")
-            and child.parent is not None
-            and isinstance(child.parent.node, ast.ExceptHandler)
-        ):
-            handler = child.parent
-            owner = handler.parent
-            if owner is not None and handler.position[1] == "handlers":
-                if type(owner.node).__name__ == "TryStar":
-                    return False
-                if isinstance(owner.node, ast.Try):
-                    assert owner.field_length is not None
-                    return handler.parent_attr_index == owner.field_length - 1
-        return True
 
 
 StdGenerator._child_dispatch = {

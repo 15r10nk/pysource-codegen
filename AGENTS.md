@@ -92,7 +92,6 @@ Abstract base class for generation.  Subclasses override hooks:
 | `defer_field(node, field, context, generate)` | Return true for fields completed later |
 | `finish_generation(tree, context)` | Complete the outer scope and drain deferred bodies |
 | `min_attr_length(type_name, attr_name)` | Minimum list length for an attribute |
-| `none_allowed(parent, parents)` | Whether a `?`-quantity field may be `None` here |
 | `allowed_placements(child, context)` | Shared allowed decisions for optional fields (`Placement.CHILD` or `Placement.NONE`) |
 | `builtin_values(child, context)` | Value domain with `generate(rand)` and `accepts(value)` methods, or `None` for legacy leaf generation |
 | `prepare_node(node, context, attr_length)` | Prepare nodes with fields and plan capture slots using list lengths |
