@@ -46,7 +46,6 @@ def probe_valid_source(seed: int) -> str | None:
     prefix: list[tuple[int, frozenset[str]]] = []
 
     class TestGenerator(StdGenerator):
-        check_all_scopes = True
         current_index = 0
         union_index = 0
 

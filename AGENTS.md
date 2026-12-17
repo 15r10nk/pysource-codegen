@@ -108,8 +108,8 @@ type each consume a step of the growth budget. The default selector filters stat
 replacement until one passes `check_child`. Sampling weights live in
 `_child_weights`. Rejecting a type removes all its entries from the draw.
 At the growth limit, preferred terminal types are checked first. The valid-source probe
-overrides `choose_child_type` to visit every alternative and sets
-`check_all_scopes` to validate even scopes without pending names.
+overrides `choose_child_type` to visit every alternative. All three paths
+resolve walrus targets only in statements that registered them.
 
 `generate_impl` places the selected concrete node and visits its fields.
 Builtin fields go directly to `generate_BuiltinNodeType` for leaf selection.

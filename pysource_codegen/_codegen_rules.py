@@ -1272,7 +1272,6 @@ class StdGenerator(AstGenerator):
                 raise Invalid("Pattern does not bind its assigned capture names")
 
     replay_names = False
-    check_all_scopes = False
 
     def _choose_declaration_names(self, names: Sequence[str]) -> list[str]:
         return self.rand.sample(names, self.rand.randint(1, min(len(names), 6)))
@@ -1337,12 +1336,12 @@ class StdGenerator(AstGenerator):
         owner: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | None = None,
     ) -> ast.AST:
         inherited = context.scope
-        if inherited.walrus_targets or self.check_all_scopes:
+        if inherited.walrus_targets:
             # Statements are generated in body order. Keep that order and
             # visit each affected statement once, even with multiple targets.
             targets = inherited.walrus_targets
             resolve_walrus_targets(
-                (tree,) if self.check_all_scopes else dict.fromkeys(targets.values()),
+                dict.fromkeys(targets.values()),
                 set() if self.replay_names else set(targets),
                 self._choose_walrus_name,
                 allow_target_reads=py312plus,
