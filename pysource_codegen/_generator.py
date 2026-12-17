@@ -13,7 +13,7 @@ from typing import Literal
 from typing import Union
 
 from .ast_info import get_info
-from ._blocks import BlockBudget, ComprehensionBudget
+from ._blocks import BlockBudget, ComprehensionState
 from .types import BuiltinNodeType
 from .types import ConstantValue
 from .types import Field
@@ -82,7 +82,8 @@ class Context:
     scope: DeferredScope = field(default_factory=DeferredScope)
     function: FunctionState | None = None
     blocks: BlockBudget = field(default_factory=BlockBudget)
-    block_comprehension: ComprehensionBudget | None = None
+    # The first iterable uses the enclosing comprehension, if any.
+    comprehension: ComprehensionState | None = None
 
     # Shared by keywords of one call/class; nested calls/classes get a fresh set.
     keyword_names: set[str] = field(default_factory=set)
@@ -111,8 +112,6 @@ class Context:
     allow_irrefutable_pattern: bool = True
     # Whether the enclosing MatchAs still has a capture available for its name.
     match_as_has_name: bool = False
-    # The implicit comprehension scope excludes the first iterable expression.
-    in_comprehension_scope: bool = False
     # True inside an iteration target in the current comprehension scope.
     in_comprehension_target: bool = False
     # Walrus expressions are forbidden throughout a comprehension iterable,

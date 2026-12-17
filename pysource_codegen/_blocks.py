@@ -110,10 +110,10 @@ def _reserve_cleanup(
 
 
 @dataclass
-class ComprehensionBudget:
+class ComprehensionState:
     outer: BlockBudget
     inner: BlockBudget
-    enclosing: ComprehensionBudget | None
+    enclosing: ComprehensionState | None
     inline: bool
     class_cleanup: BlockBudget | None
     # Earlier loops are reachable through the block parent chain.
@@ -128,7 +128,7 @@ def _cleanup(name: str, context: Context, *, apply: bool) -> bool:
         root = context.blocks.root
         return _reserve_cleanup(root, {root: root.generator_cost}, apply=apply)
 
-    plan = context.block_comprehension
+    plan = context.comprehension
     if plan is None or not plan.inline:
         return True
 
@@ -161,7 +161,7 @@ def _prepare_scope(name: str, context: Context) -> None:
         inline = profile.inline_comprehensions and name != "GeneratorExp"
         cost = profile.generator_expression if name == "GeneratorExp" else BlockCost()
         inner = BlockBudget(parent=context.blocks if inline else None, cost=cost, peak=cost)
-        enclosing = context.block_comprehension
+        enclosing = context.comprehension
         # An inlined comprehension shares the outer class cleanup region.
         class_cleanup = None
         if inline:
@@ -169,7 +169,7 @@ def _prepare_scope(name: str, context: Context) -> None:
                 class_cleanup = enclosing.class_cleanup
             elif context.blocks.root.class_scope:
                 class_cleanup = inner
-        context.block_comprehension = ComprehensionBudget(
+        context.comprehension = ComprehensionState(
             context.blocks,
             inner,
             enclosing,
@@ -177,8 +177,8 @@ def _prepare_scope(name: str, context: Context) -> None:
             class_cleanup,
         )
         context.blocks = inner
-    elif name == "comprehension" and context.block_comprehension is not None:
-        plan = context.block_comprehension
+    elif name == "comprehension" and context.comprehension is not None:
+        plan = context.comprehension
         context.blocks = BlockBudget(parent=plan.last_loop or plan.inner)
         plan.last_loop = context.blocks
 
@@ -211,27 +211,27 @@ def enter_body(ctx: Context) -> None:
         class_scope=ctx.scope_kind == "class",
         generator_cost=profile.generator if function else BlockCost(),
     )
-    ctx.block_comprehension = None
+    ctx.comprehension = None
 
 
 def enter_annotation(ctx: Context) -> None:
     ctx.blocks = BlockBudget()
-    ctx.block_comprehension = None
+    ctx.comprehension = None
 
 
 def enter_iterable(ctx: Context, index: int | None) -> None:
-    plan = ctx.block_comprehension
+    plan = ctx.comprehension
     assert plan is not None
     if index == 0:
         ctx.blocks = plan.outer
-        ctx.block_comprehension = plan.enclosing
+        ctx.comprehension = plan.enclosing
     else:
         assert ctx.blocks.parent is not None
         ctx.blocks = ctx.blocks.parent
 
 
 def enter_result(ctx: Context) -> None:
-    plan = ctx.block_comprehension
+    plan = ctx.comprehension
     assert plan is not None
     ctx.blocks = plan.last_loop or plan.inner
 

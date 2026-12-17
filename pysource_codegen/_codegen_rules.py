@@ -285,7 +285,7 @@ class StdGenerator(AstGenerator):
 
     def _annotation_suspends_function(self, context: Context) -> bool:
         return context.in_unevaluated_annotation and (
-            py311plus or not context.in_comprehension_scope
+            py311plus or context.comprehension is None
         )
 
     def _suspension_allowed(self, node_type: str, context: Context) -> bool:
@@ -333,8 +333,8 @@ class StdGenerator(AstGenerator):
             context.function.has_yield = True
 
     def _record_await(self, context: Context) -> None:
-        if not py311plus and context.block_comprehension is not None:
-            context.block_comprehension.is_async = True
+        if not py311plus and context.comprehension is not None:
+            context.comprehension.is_async = True
         state = context.function
         if state is not None and not state.is_async and self._annotation_suspends_function(context):
             state.has_annotation_await = True
@@ -795,7 +795,7 @@ class StdGenerator(AstGenerator):
     ) -> None:
         if context.in_comprehension_iter or context.in_comprehension_target:
             raise Invalid
-        if context.in_comprehension_scope and context.scope_kind == "class":
+        if context.comprehension is not None and context.scope_kind == "class":
             # SyntaxError: assignment expression within a comprehension cannot be used in a class body
             raise Invalid
         if py312plus and (
@@ -907,7 +907,7 @@ class StdGenerator(AstGenerator):
         # and class scope. Comprehension restrictions still apply.
         if context.scope_kind != "function" and not context.in_unevaluated_annotation:
             raise Invalid
-        if context.in_comprehension_scope:
+        if context.comprehension is not None:
             # SyntaxError: 'yield' inside list comprehension
             raise Invalid
         if py312plus and context.in_type_scope:
@@ -1011,7 +1011,6 @@ class StdGenerator(AstGenerator):
         _blocks.enter_body(ctx)
         ctx.can_await = kind == "AsyncFunctionDef" or ctx.in_unevaluated_annotation
         ctx.in_loop = False
-        ctx.in_comprehension_scope = False
         ctx.in_comprehension_target = False
         ctx.in_comprehension_in_type_scope = False
         ctx.in_type_scope = False
@@ -1029,13 +1028,13 @@ class StdGenerator(AstGenerator):
             ctx.in_type_scope = False
         if generator or ctx.in_unevaluated_annotation:
             ctx.can_await = True
-        elif not py311plus and ctx.in_comprehension_scope:
+        elif not py311plus:
             # Generation needs an existing suspension. Replay can encounter
             # one later, so check the enclosing scope again on completion.
-            plan = ctx.block_comprehension
-            assert plan is not None and plan.enclosing is not None
-            ctx.can_await = self.replay_names or plan.enclosing.is_async
-        ctx.in_comprehension_scope = True
+            plan = ctx.comprehension
+            assert plan is not None
+            if plan.enclosing is not None:
+                ctx.can_await = self.replay_names or plan.enclosing.is_async
         ctx.in_comprehension_target = False
         ctx.in_restricted_annotation = False
 
@@ -1172,7 +1171,7 @@ class StdGenerator(AstGenerator):
         parent = node.node
         value: Any = child.node
         if not py311plus and isinstance(value, COMPREHENSIONS):
-            plan = child_context.block_comprehension
+            plan = child_context.comprehension
             assert plan is not None
             if plan.needs_async and not plan.is_async:
                 raise Invalid("Async comprehension in a synchronous comprehension")
@@ -1317,7 +1316,7 @@ class StdGenerator(AstGenerator):
             return not self.replay_names
 
         assert attr == "id" and isinstance(node.node, ast.Name)
-        if node.position != ("NamedExpr", "target") or not context.in_comprehension_scope:
+        if node.position != ("NamedExpr", "target") or context.comprehension is None:
             return False
         context.scope.walrus_targets[node.node] = _scope_statement(node)
         if self.replay_names:
