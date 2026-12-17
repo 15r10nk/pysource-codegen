@@ -107,6 +107,9 @@ def get_info(name: str) -> TypeInfo:
         type_infos[name] = union
         for alternative in doc.partition(" = ")[2].split(" | "):
             option = alternative.partition("(")[0]
+            # PyPy only accepts $NUM expressions inside its reverse debugger.
+            if option == "RevDBMetaVar":
+                continue
             member = get_info(option)
             assert isinstance(member, NodeType), option
             union.options[member.name] = member
