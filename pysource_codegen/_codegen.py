@@ -45,6 +45,17 @@ def generate_ast(
     root_node: str = "Module",
     generator_type: type[StdGenerator] = StdGenerator,
 ) -> ast.AST:
+    tree = _generate_ast(seed, node_limit, depth_limit, root_node, generator_type)
+    return ast.fix_missing_locations(tree)
+
+
+def _generate_ast(
+    seed: int,
+    node_limit: int,
+    depth_limit: int,
+    root_node: str,
+    generator_type: type[StdGenerator],
+) -> ast.AST:
     generator = generator_type(seed, depth_limit=depth_limit, node_limit=node_limit)
 
     with warnings.catch_warnings():
@@ -55,7 +66,6 @@ def generate_ast(
             # the tree. Custom generators can override those rules.
             check(tree)
 
-    ast.fix_missing_locations(tree)
     return tree
 
 
@@ -66,7 +76,8 @@ def generate(
     depth_limit: int = 8,
     root_node: str = "Module",
 ) -> str:
-    tree = generate_ast(
-        seed, node_limit=node_limit, depth_limit=depth_limit, root_node=root_node
-    )
+    tree = _generate_ast(seed, node_limit, depth_limit, root_node, StdGenerator)
+    if unparse is ast.unparse:
+        # The stdlib unparser looks up type comments by line number.
+        ast.fix_missing_locations(tree)
     return unparse(tree)
