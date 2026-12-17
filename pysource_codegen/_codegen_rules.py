@@ -51,6 +51,7 @@ py313plus = (3, 13) <= sys.version_info
 py314plus = (3, 14) <= sys.version_info
 py315plus = (3, 15) <= sys.version_info
 
+_class_cells = {"__class__", "__classdict__"} if py312plus else {"__class__"}
 _type_parameter_nodes = ("TypeVar", "TypeVarTuple", "ParamSpec")
 
 _annotation_owners = {
@@ -1366,7 +1367,7 @@ class StdGenerator(AstGenerator):
             tree = self._resolve_declarations(tree, context, owner)
         if isinstance(owner, ast.ClassDef) and inherited.bodies:
             type_params = {param.name for param in getattr(owner, "type_params", ())}
-            inherited.visible = (inherited.visible - type_params) | {"__class__"}
+            inherited.visible = (inherited.visible - type_params) | _class_cells
 
         if owner is not None:
             assert isinstance(tree, ast.Module)
