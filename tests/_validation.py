@@ -47,10 +47,10 @@ compile(ast.fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)
     return True
 
 
-def _normalize_roundtrip(tree: ast.Module) -> ast.Module:
-    """Keep the existing structural comparison independent of quote spelling."""
+def _copy_tree(tree: ast.Module) -> ast.Module:
+    """Keep normalization from changing the AST supplied by the caller."""
     try:
-        normalized = copy.deepcopy(tree)
+        return copy.deepcopy(tree)
     except TypeError:
         # CPython 3.15 can compile an implicit keyword.arg default but fail
         # to reconstruct the same node during deepcopy.
@@ -70,9 +70,12 @@ def _normalize_roundtrip(tree: ast.Module) -> ast.Module:
             keyword = memo[id(node)]
             vars(keyword).update(copy.deepcopy(vars(node), memo))
             keyword.arg = None
-        normalized = copy.deepcopy(tree, memo)
+        return copy.deepcopy(tree, memo)
 
-    for node in ast.walk(normalized):
+
+def _normalize_roundtrip(tree: ast.Module) -> None:
+    """Normalize quote spelling and template text in place."""
+    for node in ast.walk(tree):
         if hasattr(node, "type_ignores"):
             node.type_ignores = []
         if isinstance(node, ast.Constant):
@@ -81,7 +84,7 @@ def _normalize_roundtrip(tree: ast.Module) -> ast.Module:
             elif isinstance(node.value, bytes):
                 node.value = node.value.replace(b"'", b"_").replace(b'"', b"_")
     if sys.version_info >= (3, 14):
-        for node in walk_childs_first(normalized):
+        for node in walk_childs_first(tree):
             if isinstance(node, ast.Interpolation):
                 formatted = ast.JoinedStr(
                     [
@@ -98,7 +101,6 @@ def _normalize_roundtrip(tree: ast.Module) -> ast.Module:
                 interpolation = template.values[0]
                 assert isinstance(interpolation, ast.Interpolation)
                 node.str = interpolation.str
-    return normalized
 
 
 def is_valid_python(
@@ -119,8 +121,10 @@ def is_valid_python(
             # cannot hide a changed expression, conversion or format specifier.
             source = unparse(tree)
             parsed = ast.parse(source)
-            normalized = _normalize_roundtrip(tree)
-            if not equal_ast(_normalize_roundtrip(parsed), normalized, add_detail):
+            normalized = _copy_tree(tree)
+            _normalize_roundtrip(normalized)
+            _normalize_roundtrip(parsed)
+            if not equal_ast(parsed, normalized, add_detail):
                 return False
             # Retain the canonical round-trip check too: older CPython versions
             # can parse the value correctly but corrupt Interpolation.str.
