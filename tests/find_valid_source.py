@@ -71,11 +71,11 @@ def probe_valid_source(seed: int) -> str | None:
                     valid.append(name)
                 else:
                     rejected.append(name)
-            for name in rejected:
-                if not self.use():
-                    return name
             choices = frozenset(valid)
             if not ignored_something:
+                for name in rejected:
+                    if not self.use():
+                        return name
                 prefix.append((self.current_index, choices))
                 self.union_index += 1
             return self._draw_child_type(info, choices, stop)
