@@ -79,34 +79,33 @@ class BlockBudget:
 
 
 def _reserve_cleanup(
-    costs: dict[BlockBudget, BlockCost], *, apply: bool = False
+    current: BlockBudget, costs: dict[BlockBudget, BlockCost], *, apply: bool = False
 ) -> bool:
-    """Check or apply late generator/comprehension cleanup to cached peaks."""
-    if not costs:
+    """Check all pending costs on the active path before changing any region."""
+    if not costs or all(cost.fits(region.cost) for region, cost in costs.items()):
         return True
-    peaks: dict[BlockBudget, BlockCost] = {}
-    for budget, cost in costs.items():
-        if cost.fits(budget.cost):
-            continue
-        peak = budget.peak.plus(budget.cost.increase_to(cost))
-        current: BlockBudget | None = budget
-        while current is not None:
-            peak = peak.maximum(peaks.get(current, current.peak))
-            peaks[current] = peak
-            current = current.parent
-            if current is not None:
-                peak = peak.plus(current.cost.maximum(costs.get(current, BlockCost())))
-    if any(
-        not peak.fits(profile.limit)
-        for region, peak in peaks.items()
-        if region.parent is None
-    ):
+
+    updates = []
+    peak = BlockCost()
+    while True:
+        cost = current.cost
+        local = current.peak
+        if current in costs:
+            cost = cost.maximum(costs[current])
+            local = local.plus(current.cost.increase_to(cost))
+        # A new cleanup frame also covers previously completed siblings.
+        peak = local.maximum(cost.plus(peak))
+        if apply:
+            updates.append((current, cost, peak))
+        if current.parent is None:
+            break
+        current = current.parent
+
+    if not peak.fits(profile.limit):
         return False
-    if apply:
-        for budget, cost in costs.items():
-            budget.cost = budget.cost.maximum(cost)
-        for budget, peak in peaks.items():
-            budget.peak = peak
+    for budget, cost, peak in updates:
+        budget.cost = cost
+        budget.peak = peak
     return True
 
 
@@ -150,7 +149,7 @@ def allowed(name: str, context: Context) -> bool:
     if minimum is not None and not context.blocks.fits(minimum):
         return False
     return name not in _CLEANUP_NODES or _reserve_cleanup(
-        _cleanup_costs(name, context)
+        context.blocks, _cleanup_costs(name, context)
     )
 
 
@@ -197,7 +196,9 @@ def prepare(node: NodeRef, name: str, context: Context, attr_length) -> bool:
     minimum = _MINIMUM_BLOCKS.get(name)
     if minimum is None:
         if name in _CLEANUP_NODES:
-            return _reserve_cleanup(_cleanup_costs(name, context), apply=True)
+            return _reserve_cleanup(
+                context.blocks, _cleanup_costs(name, context), apply=True
+            )
         _prepare_scope(name, context)
         return True
 
@@ -318,7 +319,7 @@ def handler_name_allowed(context: Context) -> bool:
 
 def async_loop(context: Context) -> bool:
     return _reserve_cleanup(
-        {context.blocks: profile.async_comprehension}, apply=True
+        context.blocks, {context.blocks: profile.async_comprehension}, apply=True
     ) and context.blocks.require(BlockCost(handlers=1))
 
 
