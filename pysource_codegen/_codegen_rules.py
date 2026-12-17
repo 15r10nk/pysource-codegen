@@ -1600,13 +1600,13 @@ class StdGenerator(AstGenerator):
     def _reject_walrus_name(message: str) -> None:
         raise Invalid(message)
 
-    def generate_field(
+    def defer_field(
         self,
         node: NodeRef,
         attr: str,
         context: Context,
-        generate: Callable[[Context], None],
-    ) -> None:
+        generate: Callable[[str, Context], None],
+    ) -> bool:
         owner = node.node
         if (
             not self.replay_names
@@ -1620,24 +1620,24 @@ class StdGenerator(AstGenerator):
             # The name is not selected until its comprehension targets are known.
             owner.id = "_pending_walrus"
             context.scope.walrus_targets.add(owner)
-            return
+            return True
         if attr == "names" and isinstance(owner, (ast.Global, ast.Nonlocal)):
             if not self.replay_names:
                 context.scope.has_pending_declarations = True
-                return
+                return True
         if attr == "body" and isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             enclosing = context.scope
 
             def generate_body() -> None:
                 body_context = context.copy()
                 body_context.scope = DeferredScope(visible=enclosing.visible)
-                generate(body_context)
+                generate(attr, body_context)
                 body = ast.Module(body=owner.body, type_ignores=[])
                 self._finish_scope(body, body_context, owner)
 
             enclosing.bodies.append(generate_body)
-        else:
-            generate(context)
+            return True
+        return False
 
     def finish_generation(self, result: ast.AST, context: Context) -> ast.AST:
         return self._finish_scope(result, context)

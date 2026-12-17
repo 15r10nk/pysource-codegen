@@ -7,7 +7,6 @@ from dataclasses import field
 from enum import auto
 from enum import Enum
 from functools import lru_cache
-from functools import partial
 from math import log1p
 from typing import Callable
 from typing import Union
@@ -363,14 +362,15 @@ class AstGenerator:
     def finish_generation(self, result: ast.AST, context: Context) -> ast.AST:
         return result
 
-    def generate_field(
+    def defer_field(
         self,
         node: NodeRef,
         attr: str,
         context: Context,
-        generate: Callable[[Context], None],
-    ) -> None:
-        generate(context)
+        generate: Callable[[str, Context], None],
+    ) -> bool:
+        """Return True if the field will be completed later."""
+        return False
 
     def choose_list_length(
         self,
@@ -483,9 +483,8 @@ class AstGenerator:
                 self.context_after(context, child_context, child)
 
         for attr in self.attr_order(ast_type_name, list(info.fields)):
-            self.generate_field(
-                node, attr, context, partial(generate_field, attr),
-            )
+            if not self.defer_field(node, attr, context, generate_field):
+                generate_field(attr, context)
 
     def allowed_child_types(
         self, node: NodeRef, ast_type_name: str, context: Context
