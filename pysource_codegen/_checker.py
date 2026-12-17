@@ -44,7 +44,7 @@ def _identifier_field(child: NodeRef, value: object) -> bool:
 
 
 class AstChecker(StdGenerator):
-    replay_names = True
+    replaying = True
 
     def check(self, tree: ast.AST, print=lambda *a: None) -> bool:
         try:

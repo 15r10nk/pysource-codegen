@@ -291,6 +291,8 @@ def _scope_statement(node: NodeRef) -> ast.AST:
 
 
 class StdGenerator(AstGenerator):
+    replaying = False
+
     def _planned_match_case_names(self, node: NodeRef) -> set[str]:
         names = list(identifier_pool())
         self.rand.shuffle(names)
@@ -1029,7 +1031,7 @@ class StdGenerator(AstGenerator):
             plan = ctx.comprehension
             assert plan is not None
             if plan.enclosing is not None:
-                ctx.can_await = self.replay_names or plan.enclosing.is_async
+                ctx.can_await = self.replaying or plan.enclosing.is_async
         ctx.in_comprehension_target = False
         ctx.in_restricted_annotation = False
 
@@ -1271,8 +1273,6 @@ class StdGenerator(AstGenerator):
             if child_context.pending_captures:
                 raise Invalid("Pattern does not bind its assigned capture names")
 
-    replay_names = False
-
     def _choose_declaration_names(self, names: Sequence[str]) -> list[str]:
         return self.rand.sample(names, self.rand.randint(1, min(len(names), 6)))
 
@@ -1283,7 +1283,7 @@ class StdGenerator(AstGenerator):
         if sys.version_info >= (3, 14) and context.future_annotations:
             for node in ast.walk(annotation):
                 if isinstance(node, ast.Interpolation) and node.str is None:
-                    if self.replay_names:
+                    if self.replaying:
                         raise Invalid("Postponed annotation needs interpolation text")
                     context.scope.annotation_text.append(node)
 
@@ -1315,18 +1315,18 @@ class StdGenerator(AstGenerator):
         if attr == "names":
             context.scope.has_declarations = True
             if (
-                not self.replay_names
+                not self.replaying
                 and isinstance(node.node, ast.Global)
                 and context.function is not None
             ):
                 context.function.global_names = None
-            return not self.replay_names
+            return not self.replaying
 
         assert attr == "id" and isinstance(node.node, ast.Name)
         if node.position != ("NamedExpr", "target") or context.comprehension is None:
             return False
         context.scope.walrus_targets[node.node] = _scope_statement(node)
-        if self.replay_names:
+        if self.replaying:
             return False
         # Keep the partial tree printable for the template format-spec rule.
         node.node.id = "_pending_walrus"
@@ -1348,7 +1348,7 @@ class StdGenerator(AstGenerator):
             targets = inherited.walrus_targets
             resolve_walrus_targets(
                 dict.fromkeys(targets.values()),
-                set() if self.replay_names else set(targets),
+                set() if self.replaying else set(targets),
                 self._choose_walrus_name,
                 allow_target_reads=py312plus,
             )

@@ -87,7 +87,7 @@ Abstract base class for generation.  Subclasses override hooks:
 | Method | Purpose |
 |--------|---------|
 | `check_child(node, child_name, context)` | Raise `Invalid` if a contextual rule forbids this child |
-| `child_allowed(node, ast_type_name, child_name, context)` | Check static and contextual restrictions for a known candidate |
+| `child_allowed(node, allowed, child_name, context)` | Check static and contextual restrictions for a known candidate |
 | `choose_child_type(child, info, stop, context)` | Select a concrete union member before the shared generation step |
 | `defer_field(node, field, context, depth)` | Return true for fields completed later |
 | `finish_generation(tree, context)` | Complete the outer scope and drain deferred bodies |
@@ -112,7 +112,7 @@ overrides `choose_child_type` to visit every alternative. All three paths
 resolve walrus targets only in statements that registered them.
 
 `generate_impl` places the selected concrete node and visits its fields.
-Builtin fields go directly to `generate_BuiltinNodeType` for leaf selection.
+Builtin fields go directly to `choose_builtin` for leaf selection.
 
 `Values` separates leaf generation from validation. The generator calls
 `generate(rand)` and asserts `accepts(value)` on the result; the checker only calls
@@ -180,8 +180,9 @@ probe detects versions requiring trailing text after a format-spec replacement
 field, including an empty trailing Constant on early Python 3.12. Shared value
 and placement rules preserve this canonical parser shape.
 
-Generated template interpolations use `str=None`, so the unparser derives text
-from the completed expression. Replayed interpolations may retain explicit
+Generated template interpolations normally use `str=None`. CPython needs
+explicit text for annotations it stringifies. Scope completion supplies that
+text after resolving walrus targets. Replayed interpolations may retain explicit
 text, which `context_after` checks against the expression, conversion and format
 spec. The project's decompiler supports `str=None` even on Python 3.14.0, unlike
 that version's standard-library unparser (CPython #138774).
@@ -200,7 +201,13 @@ the queued bodies. Global and nonlocal names are selected there, or validated
 there on replay. Walrus targets in comprehensions keep their identifier choice
 pending until the iteration targets are known. The compiler-order walk completes
 those names or validates the replayed choice before resolving declarations. An
-iteration name may be reused by multiple for-clauses.
+iteration name may be reused by multiple for-clauses. Global walrus assignments
+can require cleanup blocks even for empty iteration targets. Generation reserves
+space when a function has pending globals. Replay knows the declared names and
+charges only the affected assignments.
+Before Python 3.11 an eager nested async comprehension requires a direct
+suspension in its enclosing comprehension. Replay checks that requirement
+after all clauses have been visited.
 Function bodies share one FunctionState across shallow context copies. The return
 choice is recorded before its expression, and yield/await choices use the same
 state to exclude invalid asynchronous generator returns. Annotation
@@ -233,7 +240,7 @@ A deterministic checker built on top of `StdGenerator`.  Given an existing `tree
 - `choose_list_length` checks that every field in a group is a list of the same length before replaying its children.
 - `choose_placement` checks whether the target field is actually `None` and validates that decision against the shared `allowed_placements` rules.
 - `_choose_match_names` reads capture allocations from the target; the inherited `_split_required_match_names` validates them using the same bounds as random generation.
-- `generate_BuiltinNodeType` checks the builtin type and any shared
+- `choose_builtin` checks the builtin type and any shared
   `builtin_values` restrictions before copying the leaf value
   from the target.
 - Invalid trees (wrong lengths, missing attributes, etc.) surface as `Invalid`, `AttributeError`, or `IndexError` → `check()` returns `False`.
