@@ -302,17 +302,6 @@ class StdGenerator(AstGenerator):
         self.rand.shuffle(names)
         return frozenset(names[: self.rand.randint(0, len(names))])
 
-    def _match_or_slot_has_later_alternatives(
-        self,
-        node: NodeRef,
-        context: Context,
-    ) -> bool:
-        return (
-            node.position == ("MatchOr", "patterns")
-            and node.parent_attr_index is not None
-            and node.parent_attr_index < context.match_or_pattern_count - 1
-        )
-
     def _annotation_suspends_function(self, context: Context) -> bool:
         return context.in_unevaluated_annotation and (
             py311plus or not context.in_comprehension_scope
@@ -388,8 +377,6 @@ class StdGenerator(AstGenerator):
             self.attr_length(node, "kwd_patterns", context)
         elif isinstance(value, ast.MatchMapping):
             context.pattern_keys = set()
-        elif isinstance(value, ast.MatchOr):
-            context.match_or_pattern_count = self.attr_length(node, "patterns", context)
 
     _preparations: ClassVar[dict[
         str, Callable[[StdGenerator, NodeRef, Context], None]
@@ -405,7 +392,6 @@ class StdGenerator(AstGenerator):
         "Call": _prepare_call,
         "MatchMapping": _prepare_pattern,
         "MatchClass": _prepare_pattern,
-        "MatchOr": _prepare_pattern,
     }
 
     def _choose_match_names(
@@ -549,10 +535,7 @@ class StdGenerator(AstGenerator):
         if position == ("MatchAs", "pattern"):
             if not context.allow_irrefutable_pattern and self.use():
                 return (Placement.CHILD,)
-            if (
-                context.pending_captures
-                or self._match_or_slot_has_later_alternatives(child.parent, context)
-            ):
+            if context.pending_captures:
                 return (Placement.CHILD,)
             # Without an enclosing capture name only a wildcard is possible.
             if not context.match_as_has_name:
@@ -844,17 +827,8 @@ class StdGenerator(AstGenerator):
         par: NodeRef,
         context: Context,
     ) -> None:
-        if (
-            not context.allow_irrefutable_pattern
-            and not context.pending_captures
-        ):
+        if not context.allow_irrefutable_pattern and not context.pending_captures:
             raise Invalid("A refutable pattern cannot be a bare wildcard")
-        if (
-            context.in_match_or_pattern
-            and not context.pending_captures
-            and self._match_or_slot_has_later_alternatives(node, context)
-        ):
-            raise Invalid
 
     def check_child_NamedExpr(
         self,
@@ -1029,17 +1003,15 @@ class StdGenerator(AstGenerator):
                 getattr(node.node, "guard") is not None or last_case
             )
             ctx.pending_captures = set(self._planned_match_case_names(node))
-            ctx.in_match_or_pattern = False
             ctx.in_match_case_pattern = True
         elif context.in_match_case_pattern:
             if position == ("MatchOr", "patterns"):
-                last = child.parent_attr_index == context.match_or_pattern_count - 1
+                last = child.parent_attr_index == node.lengths["patterns"] - 1
                 ctx.allow_irrefutable_pattern = context.allow_irrefutable_pattern and last
                 # Every alternative must consume all the same names. Only
                 # the final one consumes the parent's set directly.
                 if not last:
                     ctx.pending_captures = context.pending_captures.copy()
-                ctx.in_match_or_pattern = True
             elif node_type in (
                 "MatchAs",
                 "MatchStar",

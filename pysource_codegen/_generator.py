@@ -111,14 +111,10 @@ class Context:
     in_match_class_cls: bool = False
     # Names this pattern still needs to assign to its children.
     pending_captures: set[str] = field(default_factory=set)
-    # True while generating a direct MatchOr alternative pattern
-    in_match_or_pattern: bool = False
     # True while generating a match_case pattern, even when no names are planned
     in_match_case_pattern: bool = False
     # Irrefutable patterns require the last alternative/case, unless guarded.
     allow_irrefutable_pattern: bool = True
-    # Planned length of the nearest OR pattern's alternatives.
-    match_or_pattern_count: int = 0
     # Whether the enclosing MatchAs still has a capture available for its name.
     match_as_has_name: bool = False
     # True inside any comprehension node (GeneratorExp/ListComp/SetComp/DictComp)
