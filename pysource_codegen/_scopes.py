@@ -14,6 +14,7 @@ from functools import lru_cache
 from typing import Callable, TYPE_CHECKING
 
 from ._generator import Invalid
+from ._limits import compiler_profile
 
 if TYPE_CHECKING:
     from ._generator import NodeRef
@@ -108,6 +109,7 @@ def visit_walrus_bindings(
 @dataclass
 class _ComprehensionState:
     remaining_target_names: Counter[str]
+    inline: bool
     bindings: set[str] = field(default_factory=set)
     target_reads: set[str] = field(default_factory=set)
     completed_assignments: set[str] = field(default_factory=set)
@@ -141,7 +143,11 @@ class _WalrusTargets(CompilerOrderVisitor):
         targets = _TargetNames()
         for generator in node.generators:
             targets.visit(generator.target)
-        state = _ComprehensionState(targets.names)
+        state = _ComprehensionState(
+            targets.names,
+            inline=compiler_profile.inline_comprehensions
+            and not isinstance(node, ast.GeneratorExp),
+        )
         self.scopes.append(state)
         try:
             return super().visit_comprehension_body(node)
@@ -175,7 +181,17 @@ class _WalrusTargets(CompilerOrderVisitor):
         if not isinstance(target, ast.Name):
             return self.generic_visit(node)
 
+        pending = target in self.pending
+        # CPython 3.12–3.15 can lose a closure cell when an inlined
+        # assignment shadows a later loop target across another scope.
+        # Avoid sampling that collision. It is legal in general, so keep
+        # the ordinary binding rules for replay and immediate parents.
+        distant = self.scopes[:-2] if pending and state and state.inline else ()
+
         def allowed(name: str) -> bool:
+            for outer in distant:
+                if outer.remaining_target_names[name]:
+                    return False
             for scope in self.scopes:
                 if name in scope.bindings or (
                     name in scope.target_reads
@@ -189,7 +205,7 @@ class _WalrusTargets(CompilerOrderVisitor):
             # A subsequent read in this scope's iteration target conflicts.
             return state is None or state.remaining_target_names[name] == 0
 
-        if target in self.pending:
+        if pending:
             target.id = self.choose(allowed)
             self.pending.remove(target)
         elif state is not None and not allowed(target.id):
