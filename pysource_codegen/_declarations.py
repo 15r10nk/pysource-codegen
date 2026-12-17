@@ -21,7 +21,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         type_parameters: frozenset[str],
         annotated_names: set[str],
         is_module_scope: bool,
-        future_annotations: bool,
+        separate_annotations: bool,
         choose_names: Callable[[Sequence[str]], list[str]],
     ) -> None:
         self.locals = set(parameters)
@@ -32,7 +32,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         self.type_parameters = type_parameters
         self.annotated_names = annotated_names
         self.is_module_scope = is_module_scope
-        self.future_annotations = future_annotations
+        self.separate_annotations = separate_annotations
         self.choose_names = choose_names
 
     def name_assigned(self, name: str) -> None:
@@ -120,7 +120,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         # A parenthesized name with no value is not a binding.
         if node.simple or node.value is not None or not isinstance(node.target, ast.Name):
             self.visit(node.target)
-        if sys.version_info >= (3, 14) or self.future_annotations:
+        if self.separate_annotations:
             # Lazy annotations can still contribute escaping walrus bindings.
             self.search_walrus(node.annotation)
         else:
@@ -143,7 +143,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             node.returns,
             *[arg.annotation for arg in arguments(node)],
         ]
-        if sys.version_info >= (3, 14) or self.future_annotations:
+        if self.separate_annotations:
             # Ignore lazy annotation reads, but mirror CPython's
             # escaping comprehension-walrus bindings.
             for annotation in annotations:

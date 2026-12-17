@@ -69,7 +69,8 @@ _target_contexts: dict[tuple[str, str], ExprContext] = {
     ("NamedExpr", "target"): "Store",
     ("TypeAlias", "name"): "Store",
 }
-_return_annotations = {
+_annotation_fields = {
+    ("AnnAssign", "annotation"),
     ("arg", "annotation"),
     ("FunctionDef", "returns"),
     ("AsyncFunctionDef", "returns"),
@@ -134,6 +135,11 @@ def _import_level_allowed(node: ast.ImportFrom, value: GeneratedValue) -> bool:
     # A missing module requires at least one leading dot. Levels have no
     # upper bound; the random generator only samples a small subset.
     return isinstance(value, int) and value >= (1 if node.module is None else 0)
+
+
+def _separate_annotation_scope(context: Context) -> bool:
+    # On 3.9 even postponed annotations count as reads in the enclosing scope.
+    return py314plus or (py310plus and context.future_annotations)
 
 
 def _is_generic_annotation(node: NodeRef, position: tuple[str, str]) -> bool:
@@ -832,10 +838,6 @@ class StdGenerator(AstGenerator):
     ) -> None:
         if not context.can_await:
             raise Invalid
-        if context.future_annotations and (
-            context.in_annotation_return_scope or context.in_ann_assign_annotation
-        ):
-            raise Invalid
         if not self._suspension_allowed("Await", context):
             raise Invalid("Async generators cannot return a value")
 
@@ -950,9 +952,7 @@ class StdGenerator(AstGenerator):
             # nested in a type scope: walrus escapes the comprehension boundary, so it
             # would still target the type scope (which has no function frame).
             raise Invalid
-        if (py314plus or context.future_annotations) and (
-            context.in_annotation_return_scope or context.in_ann_assign_annotation
-        ):
+        if context.in_restricted_annotation:
             raise Invalid
 
     def check_child_Nonlocal(
@@ -1062,9 +1062,7 @@ class StdGenerator(AstGenerator):
             # SyntaxError in type scopes (TypeAlias.value, TypeVar.bound, type-param
             # default_value): no generator function frame exists to yield from.
             raise Invalid
-        if (py314plus or context.future_annotations) and (
-            context.in_annotation_return_scope or context.in_ann_assign_annotation
-        ):
+        if context.in_restricted_annotation:
             # Lazy (3.14+) and postponed annotations forbid yield directly in
             # arg.annotation / returns / AnnAssign.annotation.
             # ClassDef.bases/keywords are still eagerly evaluated, so yield is allowed.
@@ -1163,11 +1161,10 @@ class StdGenerator(AstGenerator):
         ctx.in_comprehension_target = False
         ctx.in_comprehension_in_type_scope = False
         ctx.in_type_scope = False
-        ctx.in_annotation_return_scope = False
+        ctx.in_restricted_annotation = False
         ctx.in_typed_func_annotation_in_class = False
         if ctx.in_function:
             ctx.in_trystar_handler = False
-            ctx.in_ann_assign_annotation = False
         if kind != "Lambda":
             ctx.in_lazy_import = False
 
@@ -1177,16 +1174,16 @@ class StdGenerator(AstGenerator):
         # Only the first iterable belongs to the enclosing scope.
         if generator:
             ctx.function = None
-            ctx.can_await = True
             ctx.in_type_scope = False
+        if generator or ctx.in_unevaluated_annotation:
+            ctx.can_await = True
         elif not py311plus and ctx.in_comprehension_scope:
             # Nested eager comprehensions inherit async support from 3.11.
-            ctx.can_await = ctx.in_unevaluated_annotation
+            ctx.can_await = False
         ctx.in_comprehension_scope = True
         ctx.in_comprehension_target = False
-        ctx.in_ann_assign_annotation = False
         ctx.in_typed_func_annotation_in_class = False
-        ctx.in_annotation_return_scope = False
+        ctx.in_restricted_annotation = False
 
     def _comprehension_context(self, ctx: Context, kind: str, attr: str) -> None:
         ctx.in_comprehension = True
@@ -1214,15 +1211,17 @@ class StdGenerator(AstGenerator):
         if generic or position in _type_scope_fields:
             ctx.in_type_scope = True
             ctx.can_await = False
-        if position in _return_annotations:
-            ctx.in_annotation_return_scope = True
+        if position in _annotation_fields:
+            ctx.in_restricted_annotation = _separate_annotation_scope(ctx)
+            if ctx.in_restricted_annotation:
+                # Before 3.10 an annotation could still suspend its function.
+                ctx.function = None
             if py314plus:
                 ctx.can_await = False
-        elif position == ("AnnAssign", "annotation"):
-            ctx.in_ann_assign_annotation = True
-            if py314plus:
-                ctx.can_await = False
-            elif ctx.in_function:
+            elif ctx.future_annotations:
+                ctx.in_unevaluated_annotation = True
+                ctx.can_await = not py310plus
+            elif position == ("AnnAssign", "annotation") and ctx.in_function:
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = True
 
@@ -1379,7 +1378,6 @@ class StdGenerator(AstGenerator):
             raise Invalid("Import binds __debug__ without an alias")
         if (
             attr == "body"
-            and py310plus
             and isinstance(parent, ast.Module)
             and isinstance(value, ast.ImportFrom)
             and _is_future_import(value)
@@ -1550,7 +1548,7 @@ class StdGenerator(AstGenerator):
             type_parameters=type_params,
             annotated_names=inherited.annotated_names if owner is not None else set(),
             is_module_scope=owner is None,
-            future_annotations=context.future_annotations,
+            separate_annotations=_separate_annotation_scope(context),
             choose_names=self._choose_declaration_names,
         )
         tree = declarations.visit(tree)

@@ -137,8 +137,6 @@ class Context:
     in_comprehension_iter: bool = False
     # True inside ClassDef.body but NOT inside a nested function/lambda
     in_class_not_function: bool = False
-    # True inside AnnAssign.annotation
-    in_ann_assign_annotation: bool = False
     # True inside TypeAlias.value when also inside ClassDef.body
     in_type_alias_in_class: bool = False
     # Tuple and list elements inherit the context of their unpacking target.
@@ -151,14 +149,11 @@ class Context:
     # (which has no enclosing function frame) → SyntaxError.
     # Cleared at function/lambda/class body boundaries (where walrus assigns locally).
     in_comprehension_in_type_scope: bool = False
-    # Before 3.14 a function-local annotation is never evaluated, including
-    # nested expressions that would otherwise require an async function.
+    # Before 3.14 local and postponed annotations are never evaluated.
     in_unevaluated_annotation: bool = False
-    # True inside arg.annotation, FunctionDef.returns, or AsyncFunctionDef.returns.
-    # These three positions become lazily-evaluated code objects under PEP 649 (3.14+),
-    # which makes := a SyntaxError there even though it is valid in ClassDef.bases etc.
-    in_annotation_return_scope: bool = False
-    # Postponed annotations from a preceding future import (Python 3.10+).
+    # Lazy or postponed annotation expressions forbid direct yield and :=.
+    in_restricted_annotation: bool = False
+    # Postponed annotations from a preceding future import.
     future_annotations: bool = False
     # Nesting depth of FormattedValue.format_spec in the ancestor chain
     fstring_format_depth: int = 0
