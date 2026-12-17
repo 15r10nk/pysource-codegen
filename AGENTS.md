@@ -89,12 +89,13 @@ Abstract base class for generation.  Subclasses override hooks:
 | `check_child(node, child_name, context)` | Raise `Invalid` if a contextual rule forbids this child |
 | `child_allowed(node, ast_type_name, child_name, context)` | Check static and contextual restrictions for a known candidate |
 | `choose_child_type(child, info, stop, context)` | Select a concrete union member before the shared generation step |
-| `defer_field(node, field, context, depth, attr_length)` | Return true for fields completed later |
+| `defer_field(node, field, context, depth)` | Return true for fields completed later |
 | `finish_generation(tree, context)` | Complete the outer scope and drain deferred bodies |
+| `attr_length(node, attr, context)` | Select or reuse a length for a linked group of fields |
 | `min_attr_length(type_name, attr_name)` | Minimum list length for an attribute |
 | `allowed_placements(child, context)` | Shared allowed decisions for optional fields (`Placement.CHILD` or `Placement.NONE`) |
 | `builtin_values(child, context)` | Value domain with `generate(rand)` and `accepts(value)` methods, or `None` for legacy leaf generation |
-| `prepare_node(node, context, attr_length)` | Prepare nodes with fields and plan capture slots using list lengths |
+| `prepare_node(node, context)` | Prepare nodes with fields and plan capture slots using list lengths |
 | `context_after(context, child_context, child)` | Check completed fields and advance shared state without repairing the field |
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
 | `prepare_optional_child(child, context)` | Record an optional child decision before generating its contents |

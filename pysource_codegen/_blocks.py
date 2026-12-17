@@ -221,9 +221,9 @@ def prepare(node: NodeRef, name: str, context: Context, attr_length) -> bool:
     if not context.blocks.require(minimum):
         return False
     if name in ("With", "AsyncWith"):
-        length = attr_length("items")
+        length = attr_length(node, "items", context)
         return context.blocks.require(BlockCost(length, length))
-    if name == "TryStar" and attr_length("finalbody"):
+    if name == "TryStar" and attr_length(node, "finalbody", context):
         # Reserve the mandatory except* handler and finally together before a
         # yield in finally can add cleanup costs to the surrounding function.
         return context.blocks.require(BlockCost(3, 3))

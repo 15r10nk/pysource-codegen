@@ -388,21 +388,18 @@ class StdGenerator(AstGenerator):
         self,
         node: NodeRef,
         context: Context,
-        attr_length: Callable[[str], int],
     ) -> None:
         kind = type(node.node).__name__
         if kind in _blocks.PREPARE_NODES and not _blocks.prepare(
-            node, kind, context, attr_length
+            node, kind, context, self.attr_length
         ):
             raise Invalid("Compiler block limit exceeded")
         context.match_capture_slots = ()
         prepare = self._preparations.get(kind)
         if prepare is not None:
-            prepare(self, node, context, attr_length)
+            prepare(self, node, context)
 
-    def _prepare_definition(
-        self, node: NodeRef, context: Context, attr_length: Callable[[str], int]
-    ) -> None:
+    def _prepare_definition(self, node: NodeRef, context: Context) -> None:
         if isinstance(node.node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             context.body_function = FunctionState(
                 is_async=isinstance(node.node, ast.AsyncFunctionDef)
@@ -412,9 +409,7 @@ class StdGenerator(AstGenerator):
         if py312plus:
             context.type_parameters = TypeParameterState()
 
-    def _prepare_suspension(
-        self, node: NodeRef, context: Context, attr_length: Callable[[str], int]
-    ) -> None:
+    def _prepare_suspension(self, node: NodeRef, context: Context) -> None:
         if isinstance(node.node, ast.Await):
             self._record_await(context)
         elif context.function is not None:
@@ -425,19 +420,13 @@ class StdGenerator(AstGenerator):
         if state is not None and not state.is_async and self._annotation_suspends_function(context):
             state.has_annotation_await = True
 
-    def _prepare_arguments(
-        self, node: NodeRef, context: Context, attr_length: Callable[[str], int]
-    ) -> None:
+    def _prepare_arguments(self, node: NodeRef, context: Context) -> None:
         context.argument_names = set()
 
-    def _prepare_call(
-        self, node: NodeRef, context: Context, attr_length: Callable[[str], int]
-    ) -> None:
+    def _prepare_call(self, node: NodeRef, context: Context) -> None:
         context.keyword_names = set()
 
-    def _prepare_pattern(
-        self, node: NodeRef, context: Context, attr_length: Callable[[str], int]
-    ) -> None:
+    def _prepare_pattern(self, node: NodeRef, context: Context) -> None:
         if sys.version_info < (3, 10):
             return
         value = node.node
@@ -445,7 +434,7 @@ class StdGenerator(AstGenerator):
             context.keyword_names = set()
         slots: list[tuple[str, int | None]] = []
         if isinstance(value, ast.MatchOr):
-            context.match_or_pattern_count = attr_length("patterns")
+            context.match_or_pattern_count = self.attr_length(node, "patterns", context)
             context.match_or_required_names = self._remaining_pattern_names(context)
         elif isinstance(value, ast.MatchAs):
             slots = [("pattern", None), ("name", None)]
@@ -460,13 +449,14 @@ class StdGenerator(AstGenerator):
                 else ("patterns",)
             )
             for attr in attrs:
-                slots.extend((attr, i) for i in range(attr_length(attr)))
+                length = self.attr_length(node, attr, context)
+                slots.extend((attr, i) for i in range(length))
             if isinstance(value, ast.MatchMapping):
                 slots.append(("rest", None))
         context.match_capture_slots = tuple(slots)
 
     _preparations: ClassVar[dict[
-        str, Callable[[StdGenerator, NodeRef, Context, Callable[[str], int]], None]
+        str, Callable[[StdGenerator, NodeRef, Context], None]
     ]] = {
         "FunctionDef": _prepare_definition,
         "AsyncFunctionDef": _prepare_definition,
@@ -1455,7 +1445,6 @@ class StdGenerator(AstGenerator):
         field: Field,
         context: Context,
         depth: int,
-        attr_length: Callable[[str], int],
     ) -> bool:
         _, attr = field.position
         owner = node.node
@@ -1482,7 +1471,7 @@ class StdGenerator(AstGenerator):
             def generate_body() -> None:
                 body_context = context.copy()
                 body_context.scope = DeferredScope(visible=enclosing.visible)
-                self.generate_field(node, field, body_context, depth, attr_length)
+                self.generate_field(node, field, body_context, depth)
                 body = ast.Module(body=owner.body, type_ignores=[])
                 self._finish_scope(body, body_context, owner)
 

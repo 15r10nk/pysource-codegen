@@ -173,7 +173,15 @@ class Context:
 
 
 class NodeRef:
-    __slots__ = ("parent", "position", "parent_attr_index", "node", "field_length", "target")
+    __slots__ = (
+        "parent", "position", "parent_attr_index", "node", "field_length", "target",
+        "info", "stop", "lengths",
+    )
+
+    # List decisions belong to a concrete node, including its deferred fields.
+    info: NodeType
+    stop: bool
+    lengths: dict[str, int]
 
     # During replay this holds the corresponding value in the input tree.
     target: GeneratedValue
@@ -314,7 +322,6 @@ class AstGenerator:
         field: Field,
         context: Context,
         depth: int,
-        attr_length: Callable[[str], int],
     ) -> bool:
         """Return True if the field will be completed later."""
         return False
@@ -350,7 +357,6 @@ class AstGenerator:
         self,
         node: NodeRef,
         context: Context,
-        attr_length: Callable[[str], int],
     ) -> None:
         """Plan child constraints for nodes with fields."""
 
@@ -382,29 +388,31 @@ class AstGenerator:
         if not info.fields:
             return
 
-        lengths: dict[str, int] = {}
-
-        def attr_length(attr: str) -> int:
-            # Linked fields share one decision, regardless of traversal order.
-            attrs = info.linked_fields if attr in info.linked_fields else (attr,)
-            attr = attrs[0]
-            if attr not in lengths:
-                minimum, maximum = self.attr_length_bounds(node, attr, context)
-                if maximum is not None and maximum < minimum:
-                    raise Invalid("No allowed list length")
-                length = self.choose_list_length(
-                    node, attrs, context, stop, minimum, maximum
-                )
-                if length < minimum or (maximum is not None and length > maximum):
-                    raise Invalid(f"Invalid list length for {info.ast_type.__name__}.{attr}")
-                lengths[attr] = length
-            return lengths[attr]
-
-        self.prepare_node(node, context, attr_length)
-
+        node.info = info
+        node.stop = stop
+        node.lengths = {}
+        self.prepare_node(node, context)
         for field in info.fields:
-            if not self.defer_field(node, field, context, depth, attr_length):
-                self.generate_field(node, field, context, depth, attr_length)
+            if not self.defer_field(node, field, context, depth):
+                self.generate_field(node, field, context, depth)
+
+    def attr_length(self, node: NodeRef, attr: str, context: Context) -> int:
+        info = node.info
+        lengths = node.lengths
+        # Linked fields share one decision, regardless of traversal order.
+        attrs = info.linked_fields if attr in info.linked_fields else (attr,)
+        attr = attrs[0]
+        if attr not in lengths:
+            minimum, maximum = self.attr_length_bounds(node, attr, context)
+            if maximum is not None and maximum < minimum:
+                raise Invalid("No allowed list length")
+            length = self.choose_list_length(
+                node, attrs, context, node.stop, minimum, maximum
+            )
+            if length < minimum or (maximum is not None and length > maximum):
+                raise Invalid(f"Invalid list length for {info.ast_type.__name__}.{attr}")
+            lengths[attr] = length
+        return lengths[attr]
 
     def generate_field(
         self,
@@ -412,13 +420,12 @@ class AstGenerator:
         field: Field,
         context: Context,
         depth: int,
-        attr_length: Callable[[str], int],
     ) -> None:
         _, attr_name = field.position
         indices: range | tuple[None]
         if field.repeated:
             setattr(node.node, attr_name, [])
-            length = attr_length(attr_name)
+            length = self.attr_length(node, attr_name, context)
             node.field_length = length
             indices = range(length)
         else:
