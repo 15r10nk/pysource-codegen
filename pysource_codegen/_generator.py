@@ -175,7 +175,7 @@ class Context:
 
 class NodeRef:
     __slots__ = (
-        "parent", "position", "parent_attr_index", "node", "field_length", "target",
+        "parent", "position", "parent_attr_index", "node", "target",
         "info", "stop", "lengths",
     )
 
@@ -197,8 +197,6 @@ class NodeRef:
         self.position = position
         self.parent_attr_index = parent_attr_index
         self.node: GeneratedValue = None
-        # Selected length of the list field currently being generated.
-        self.field_length: int | None = None
 
     def place(self, value: GeneratedValue) -> None:
         """Store a value at this reference before generating its children."""
@@ -414,11 +412,8 @@ class AstGenerator:
         indices: range | tuple[None]
         if field.repeated:
             setattr(node.node, attr_name, [])
-            length = self.attr_length(node, attr_name, context)
-            node.field_length = length
-            indices = range(length)
+            indices = range(self.attr_length(node, attr_name, context))
         else:
-            node.field_length = None
             indices = (None,)
 
         for index in indices:

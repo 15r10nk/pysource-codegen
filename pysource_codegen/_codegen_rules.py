@@ -597,8 +597,7 @@ class StdGenerator(AstGenerator):
                 return (Placement.CHILD,)
             if handler.position == ("Try", "handlers"):
                 assert handler.parent is not None
-                assert handler.parent.field_length is not None
-                if handler.parent_attr_index != handler.parent.field_length - 1:
+                if handler.parent_attr_index != handler.parent.lengths["handlers"] - 1:
                     return (Placement.CHILD,)
         if position in _match_bindings:
             if self._remaining_pattern_names(context):
@@ -671,8 +670,7 @@ class StdGenerator(AstGenerator):
                 format_spec_trailing_empty_text
                 and in_spec
                 and index is not None
-                and text.field_length is not None
-                and index == text.field_length - 1
+                and index == text.lengths["values"] - 1
                 and index > 0
                 and isinstance(text.node.values[index - 1], ast.FormattedValue)
             )
@@ -793,8 +791,7 @@ class StdGenerator(AstGenerator):
             if (
                 format_spec_trailing_empty_text
                 and _is_format_spec(par)
-                and par.field_length is not None
-                and node.parent_attr_index == par.field_length - 2
+                and node.parent_attr_index == par.lengths["values"] - 2
                 and self.use()
             ):
                 # Leave an expression slot before the mandatory trailing text.
@@ -844,8 +841,7 @@ class StdGenerator(AstGenerator):
         if (
             format_spec_trailing_empty_text
             and _is_format_spec(par)
-            and par.field_length is not None
-            and node.parent_attr_index == par.field_length - 1
+            and node.parent_attr_index == par.lengths["values"] - 1
         ):
             raise Invalid("This parser requires a trailing format-spec text part")
 
@@ -1086,8 +1082,7 @@ class StdGenerator(AstGenerator):
             owner = node.parent
             last_case = True
             if owner is not None:
-                assert owner.field_length is not None
-                last_case = node.parent_attr_index == owner.field_length - 1
+                last_case = node.parent_attr_index == owner.lengths["cases"] - 1
             ctx.allow_irrefutable_pattern = (
                 getattr(node.node, "guard") is not None or last_case
             )

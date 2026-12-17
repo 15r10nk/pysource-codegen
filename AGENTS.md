@@ -76,9 +76,9 @@ Key methods:
 - `target` — during replay, the input value at this position. The checker reads it once from the parent before generating each child.
 - `place(value)` — store the selected value at the reference's position and keep it available for child generation or field validation.
 
-During list generation, `field_length` records the selected length on the parent
-reference. Shared placement rules use it to identify the last child without
-looking ahead in an incomplete AST or adding checker-specific selection logic.
+The parent reference keeps list lengths in `lengths`, keyed by the first
+field name of each linked group. Shared placement rules use these lengths to
+identify the last child without looking ahead in an incomplete AST.
 
 ### `AstGenerator`  (`_generator.py`)
 
