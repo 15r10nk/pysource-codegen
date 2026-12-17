@@ -156,7 +156,7 @@ class AstChecker(StdGenerator):
             raise Invalid
         if info.kind == "string" and not isinstance(target_value, str):
             raise Invalid
-        if info.kind == "int" and not isinstance(target_value, int):
+        if info.kind == "int" and type(target_value) is not int:
             raise Invalid
         if info.kind == "constant" and not is_literal_constant(target_value):
             raise Invalid
