@@ -401,9 +401,12 @@ class AstGenerator:
         return None
 
     def child_allowed(
-        self, node: NodeRef, ast_type_name: str, child_name: str, context: Context
+        self,
+        node: NodeRef,
+        allowed: frozenset[str] | None,
+        child_name: str,
+        context: Context,
     ) -> bool:
-        allowed = self.allowed_child_types(node, ast_type_name, context)
         if allowed is not None and child_name not in allowed:
             return False
         try:

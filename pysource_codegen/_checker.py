@@ -83,9 +83,9 @@ class AstChecker(StdGenerator):
     def choose_child_type(self, child, info, stop, context):
         chosen = type(child.target).__name__
         # Validate the known choice using the same grammar and rules as generation.
-        if (
-            chosen not in info.options
-            or not self.child_allowed(child, info.name, chosen, context)
+        allowed = self.allowed_child_types(child, info.name, context)
+        if chosen not in info.options or not self.child_allowed(
+            child, allowed, chosen, context
         ):
             raise Invalid
 

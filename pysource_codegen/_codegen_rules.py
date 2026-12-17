@@ -451,12 +451,10 @@ class StdGenerator(AstGenerator):
             and self.use(context.function.is_async_generator)
         ):
             return (Placement.NONE,)
-        if (
-            _is_format_spec(child)
-            and not self.child_allowed(child, "expr", "JoinedStr", context)
-            and self.use()
-        ):
-            return (Placement.NONE,)
+        if _is_format_spec(child):
+            allowed = self.allowed_child_types(child, "expr", context)
+            if self.use(not self.child_allowed(child, allowed, "JoinedStr", context)):
+                return (Placement.NONE,)
         if (
             position[0] in _type_parameter_nodes
             and position[1] == "default_value"

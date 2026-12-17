@@ -56,8 +56,9 @@ def probe_valid_source(seed: int) -> str | None:
             # Visit every restriction before offering rejected types to use().
             valid = []
             rejected = []
+            allowed = self.allowed_child_types(child, info.name, context)
             for name in info.options:
-                if self.child_allowed(child, info.name, name, context):
+                if self.child_allowed(child, allowed, name, context):
                     valid.append(name)
                 else:
                     rejected.append(name)
