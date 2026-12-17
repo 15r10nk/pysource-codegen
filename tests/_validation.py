@@ -86,17 +86,17 @@ def _normalize_template_text(node: ast.AST) -> None:
     for child in ast.iter_child_nodes(node):
         _normalize_template_text(child)
     if sys.version_info >= (3, 14) and isinstance(node, ast.Interpolation):
-        formatted = ast.JoinedStr(
-            [
-                ast.FormattedValue(
-                    value=node.value, conversion=-1, format_spec=None
-                )
-            ]
+        field = ast.Interpolation(
+            value=node.value,
+            # None requests fresh expression text, despite the str-only stub.
+            str=None,  # type: ignore[arg-type]
+            conversion=-1,
+            format_spec=None,
         )
-        source = unparse(formatted)
         # Early 3.14 parsers trim trailing interpolation whitespace.
         # Derive canonical text using this interpreter's template parser.
-        template = ast.parse("t" + source[1:], mode="eval").body
+        source = unparse(ast.TemplateStr(values=[field]))
+        template = ast.parse(source, mode="eval").body
         assert isinstance(template, ast.TemplateStr)
         interpolation = template.values[0]
         assert isinstance(interpolation, ast.Interpolation)
