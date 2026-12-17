@@ -68,6 +68,7 @@ def _read_fields(node: NodeType, fields_text: str) -> None:
     fields = {}
     for specification in fields_text.split(","):
         field_type, name = specification.split()
+        name = sys.intern(name)
         position = (node.name, name)
         # ASDL omits nullable list elements for keyword-only arguments
         # without defaults and for dictionary unpacking.
@@ -91,6 +92,8 @@ def get_info(name: str) -> TypeInfo:
     if name in type_infos:
         return type_infos[name]
 
+    # Rules repeatedly compare schema names with string literals.
+    name = sys.intern(name)
     if name in ("identifier", "int", "string", "constant"):
         builtin = BuiltinNodeType(cast(BuiltinKind, name))
         type_infos[name] = builtin
@@ -106,7 +109,7 @@ def get_info(name: str) -> TypeInfo:
             option = alternative.partition("(")[0]
             member = get_info(option)
             assert isinstance(member, NodeType), option
-            union.options[option] = member
+            union.options[member.name] = member
         return union
 
     if doc != name and not (doc.startswith(f"{name}(") and doc.endswith(")")):
