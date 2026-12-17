@@ -7,6 +7,7 @@ from typing import cast
 
 from .types import BuiltinKind
 from .types import BuiltinNodeType
+from .types import ExprContext
 from .types import Field
 from .types import NodeType
 from .types import TypeInfo
@@ -27,6 +28,22 @@ _deferrable = {(cls.__name__, "body") for cls in deferred_definitions} | {
     ("Name", "id"),
     ("Global", "names"),
     ("Nonlocal", "names"),
+}
+
+_target_contexts: dict[tuple[str, str], ExprContext | None] = {
+    # Sequence elements inherit Load, Store or Del from the sequence.
+    ("Tuple", "elts"): None,
+    ("List", "elts"): None,
+    ("Delete", "targets"): "Del",
+    ("For", "target"): "Store",
+    ("AsyncFor", "target"): "Store",
+    ("AnnAssign", "target"): "Store",
+    ("AugAssign", "target"): "Store",
+    ("Assign", "targets"): "Store",
+    ("withitem", "optional_vars"): "Store",
+    ("comprehension", "target"): "Store",
+    ("NamedExpr", "target"): "Store",
+    ("TypeAlias", "name"): "Store",
 }
 
 _fields_first: dict[str, tuple[str, ...]] = {
@@ -61,6 +78,7 @@ def _read_fields(node: NodeType, fields_text: str) -> None:
             optional=nullable or "?" in field_type,
             repeated="*" in field_type,
             deferrable=position in _deferrable,
+            expr_context=_target_contexts.get(position, "Load"),
         )
 
     for name in _fields_first.get(node.name, ()):

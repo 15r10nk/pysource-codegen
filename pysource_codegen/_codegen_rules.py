@@ -35,7 +35,6 @@ from .types import Field
 from pysource_codegen._generator import AstGenerator
 from pysource_codegen._generator import Context
 from pysource_codegen._generator import DeferredScope
-from pysource_codegen._generator import ExprContext
 from pysource_codegen._generator import FunctionState
 from pysource_codegen._generator import GeneratedValue
 from pysource_codegen._generator import Invalid
@@ -57,18 +56,6 @@ _annotation_owners = {
     "TypeAlias", *_type_parameter_nodes,
 }
 _match_bindings = {("MatchAs", "name"), ("MatchStar", "name"), ("MatchMapping", "rest")}
-_target_contexts: dict[tuple[str, str], ExprContext] = {
-    ("Delete", "targets"): "Del",
-    ("For", "target"): "Store",
-    ("AsyncFor", "target"): "Store",
-    ("AnnAssign", "target"): "Store",
-    ("AugAssign", "target"): "Store",
-    ("Assign", "targets"): "Store",
-    ("withitem", "optional_vars"): "Store",
-    ("comprehension", "target"): "Store",
-    ("NamedExpr", "target"): "Store",
-    ("TypeAlias", "name"): "Store",
-}
 _annotation_fields = {
     ("AnnAssign", "annotation"),
     ("arg", "annotation"),
@@ -1130,12 +1117,10 @@ class StdGenerator(AstGenerator):
         elif position == ("FormattedValue", "value"):
             ctx.fstring_value_depth += 1
 
-        # Unpacking elements inherit the context of their target.
-        if not (
-            (attr == "elts" and kind in ("Tuple", "List"))
-            or (kind == "Starred" and ctx.expr_context == "Store")
+        if field.expr_context is not None and not (
+            kind == "Starred" and ctx.expr_context == "Store"
         ):
-            ctx.expr_context = _target_contexts.get(position, "Load")
+            ctx.expr_context = field.expr_context
         if kind in _blocks.STATEMENT_NODES and not _blocks.enter_statement(
             ctx, node, position
         ):
