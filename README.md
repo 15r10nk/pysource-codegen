@@ -101,10 +101,10 @@ cache is invalidated when the interpreter or validation tools change. Use
 ## Benchmarks
 
 The ASV suite measures AST generation, source generation, and AST checking on
-fixed seeds with the default limits and with `node_limit=1000`. It times the
-checker on ASTs prepared in setup. ASV uses CPython 3.15.3 and the same pinned
+seeds 0 through 44 with the default limits and with `node_limit=1000`. It times
+the checker on ASTs prepared in setup. ASV uses CPython 3.15.3 and the same pinned
 decompiler revision for every commit so the benchmarks run outside the Playground
-workspace. The seeds work with that decompiler revision in both limit profiles.
+workspace. The pinned revision supports nested f-strings in both limit profiles.
 
 ```bash
 uvx --from asv==0.6.6 asv check
