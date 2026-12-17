@@ -109,14 +109,10 @@ class Context:
     in_pattern_value: bool = False
     # True inside MatchClass.cls
     in_match_class_cls: bool = False
-    # Capture names that still need to be bound in the current pattern subtree
-    match_required_names: frozenset[str] = frozenset()
-    # Capture names already bound while generating the current pattern subtree
-    match_used_names: frozenset[str] = frozenset()
+    # Names this pattern still needs to assign to its children.
+    pending_captures: set[str] = field(default_factory=set)
     # True while generating a direct MatchOr alternative pattern
     in_match_or_pattern: bool = False
-    # Frozen required names shared by the current MatchOr alternatives
-    match_or_required_names: frozenset[str] = frozenset()
     # True while generating a match_case pattern, even when no names are planned
     in_match_case_pattern: bool = False
     # Irrefutable patterns require the last alternative/case, unless guarded.

@@ -67,7 +67,7 @@ class AstChecker(StdGenerator):
     def _choose_match_names(
         self,
         child: NodeRef,
-        remaining: frozenset[str],
+        remaining: set[str],
         minimum: int,
         maximum: int,
     ) -> frozenset[str]:

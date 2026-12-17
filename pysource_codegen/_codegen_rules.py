@@ -3,7 +3,7 @@ from __future__ import annotations
 import __future__
 import ast
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from typing import Any
 from typing import Callable
 from typing import ClassVar
@@ -302,12 +302,6 @@ class StdGenerator(AstGenerator):
         self.rand.shuffle(names)
         return frozenset(names[: self.rand.randint(0, len(names))])
 
-    def _remaining_pattern_names(self, context: Context) -> frozenset[str]:
-        return context.match_required_names - context.match_used_names
-
-    def _add_match_used_names(self, context: Context, names: Iterable[str]) -> None:
-        context.match_used_names = context.match_used_names | frozenset(names)
-
     def _match_or_slot_has_later_alternatives(
         self,
         node: NodeRef,
@@ -396,7 +390,6 @@ class StdGenerator(AstGenerator):
             context.pattern_keys = set()
         elif isinstance(value, ast.MatchOr):
             context.match_or_pattern_count = self.attr_length(node, "patterns", context)
-            context.match_or_required_names = self._remaining_pattern_names(context)
 
     _preparations: ClassVar[dict[
         str, Callable[[StdGenerator, NodeRef, Context], None]
@@ -418,27 +411,27 @@ class StdGenerator(AstGenerator):
     def _choose_match_names(
         self,
         child: NodeRef,
-        remaining: frozenset[str],
+        remaining: set[str],
         minimum: int,
         maximum: int,
     ) -> frozenset[str]:
         """Choose a capture subset; the caller validates it for both engines."""
         count = minimum if minimum == maximum else self.rand.randint(minimum, maximum)
         if count == len(remaining):
-            return remaining
+            return frozenset(remaining)
         if count == 0:
             return frozenset()
         return frozenset(self.rand.sample(sorted(remaining), count))
 
     def _split_required_match_names(
         self, context: Context, child: NodeRef
-    ) -> frozenset[str]:
+    ) -> set[str]:
         """Allocate captures without leaving later children unable to finish."""
         node = child.parent
         assert node is not None
         _, attr = child.position
         index = child.parent_attr_index
-        remaining = self._remaining_pattern_names(context)
+        remaining = context.pending_captures
         count = len(remaining)
         if attr in ("name", "rest"):
             minimum, maximum = count, min(1, count)
@@ -455,13 +448,14 @@ class StdGenerator(AstGenerator):
             minimum = max(0, count - reserve) if last else 0
             maximum = count
         else:
-            return frozenset()
+            return set()
         if minimum > maximum:
             raise Invalid("Too many captures for the remaining fields")
         names = self._choose_match_names(child, remaining, minimum, maximum)
         if not names <= remaining or not minimum <= len(names) <= maximum:
             raise Invalid("Capture allocation cannot satisfy the remaining fields")
-        return names
+        remaining.difference_update(names)
+        return set(names)
 
     def allowed_placements(
         self, child: NodeRef, context: Context
@@ -547,7 +541,7 @@ class StdGenerator(AstGenerator):
                 if handler.parent_attr_index != handler.parent.lengths["handlers"] - 1:
                     return (Placement.CHILD,)
         if position in _match_bindings:
-            if self._remaining_pattern_names(context):
+            if context.pending_captures:
                 return (Placement.CHILD,)
             if position == ("MatchAs", "name") and getattr(parent, "pattern") is not None:
                 raise Invalid("A capture name is required after a nested pattern")
@@ -556,7 +550,7 @@ class StdGenerator(AstGenerator):
             if not context.allow_irrefutable_pattern and self.use():
                 return (Placement.CHILD,)
             if (
-                self._remaining_pattern_names(context)
+                context.pending_captures
                 or self._match_or_slot_has_later_alternatives(child.parent, context)
             ):
                 return (Placement.CHILD,)
@@ -659,7 +653,7 @@ class StdGenerator(AstGenerator):
             child.place(self.rand.choice(levels))
             return
         if position in _match_bindings:
-            remaining = self._remaining_pattern_names(context)
+            remaining = context.pending_captures
             if remaining:
                 child.place(sorted(remaining)[0])
                 return
@@ -823,7 +817,7 @@ class StdGenerator(AstGenerator):
         # Removing another star later could discard its assigned captures.
         if any(isinstance(pattern, ast.MatchStar) for pattern in par.node.patterns):
             raise Invalid
-        if len(self._remaining_pattern_names(context)) > 1:
+        if len(context.pending_captures) > 1:
             raise Invalid
 
     def check_child_MatchSingleton(
@@ -832,7 +826,7 @@ class StdGenerator(AstGenerator):
         par: NodeRef,
         context: Context,
     ) -> None:
-        if self._remaining_pattern_names(context):
+        if context.pending_captures:
             raise Invalid
 
     def check_child_MatchValue(
@@ -841,7 +835,7 @@ class StdGenerator(AstGenerator):
         par: NodeRef,
         context: Context,
     ) -> None:
-        if self._remaining_pattern_names(context):
+        if context.pending_captures:
             raise Invalid
 
     def check_child_MatchAs(
@@ -852,12 +846,12 @@ class StdGenerator(AstGenerator):
     ) -> None:
         if (
             not context.allow_irrefutable_pattern
-            and not self._remaining_pattern_names(context)
+            and not context.pending_captures
         ):
             raise Invalid("A refutable pattern cannot be a bare wildcard")
         if (
             context.in_match_or_pattern
-            and not self._remaining_pattern_names(context)
+            and not context.pending_captures
             and self._match_or_slot_has_later_alternatives(node, context)
         ):
             raise Invalid
@@ -1024,7 +1018,7 @@ class StdGenerator(AstGenerator):
         position = child.position
         node_type, _ = position
         if node_type == "MatchAs":
-            ctx.match_as_has_name = bool(self._remaining_pattern_names(context))
+            ctx.match_as_has_name = bool(context.pending_captures)
 
         if position == ("match_case", "pattern"):
             owner = node.parent
@@ -1034,26 +1028,18 @@ class StdGenerator(AstGenerator):
             ctx.allow_irrefutable_pattern = (
                 getattr(node.node, "guard") is not None or last_case
             )
-            names = self._planned_match_case_names(node)
-            ctx.match_required_names = names
-            ctx.match_used_names = frozenset()
+            ctx.pending_captures = set(self._planned_match_case_names(node))
             ctx.in_match_or_pattern = False
-            ctx.match_or_required_names = frozenset()
             ctx.in_match_case_pattern = True
         elif context.in_match_case_pattern:
             if position == ("MatchOr", "patterns"):
-                ctx.allow_irrefutable_pattern = (
-                    context.allow_irrefutable_pattern
-                    and child.parent_attr_index == context.match_or_pattern_count - 1
-                )
-                ctx.match_required_names = context.match_or_required_names
-                ctx.match_used_names = frozenset()
+                last = child.parent_attr_index == context.match_or_pattern_count - 1
+                ctx.allow_irrefutable_pattern = context.allow_irrefutable_pattern and last
+                # Every alternative must consume all the same names. Only
+                # the final one consumes the parent's set directly.
+                if not last:
+                    ctx.pending_captures = context.pending_captures.copy()
                 ctx.in_match_or_pattern = True
-                ctx.match_or_required_names = frozenset()
-            elif position == ("MatchClass", "cls"):
-                ctx.match_required_names = frozenset()
-                ctx.match_used_names = frozenset()
-                ctx.match_or_required_names = frozenset()
             elif node_type in (
                 "MatchAs",
                 "MatchStar",
@@ -1065,9 +1051,7 @@ class StdGenerator(AstGenerator):
                     # A wildcard inside a container does not make the entire
                     # sequence, mapping or class pattern irrefutable.
                     ctx.allow_irrefutable_pattern = True
-                ctx.match_required_names = self._split_required_match_names(context, child)
-                ctx.match_used_names = frozenset()
-                ctx.match_or_required_names = frozenset()
+                ctx.pending_captures = self._split_required_match_names(context, child)
 
     @staticmethod
     def _definition_context(ctx: Context, kind: str, attr: str) -> None:
@@ -1333,23 +1317,12 @@ class StdGenerator(AstGenerator):
             return
 
         if child.position in _match_bindings:
-            if value is None:
-                return
-            if value not in child_context.match_required_names:
-                raise Invalid(
-                    f"{kind}.{attr}={value!r} not in "
-                    f"{child_context.match_required_names!r}"
-                )
-            self._add_match_used_names(child_context, (value,))
-
-        if attr in ("pattern", "patterns", "kwd_patterns"):
-            if child_context.match_used_names != child_context.match_required_names:
+            expected = set() if value is None else {value}
+            if child_context.pending_captures != expected:
+                raise Invalid("Binding does not match the assigned capture")
+        elif attr in ("pattern", "patterns", "kwd_patterns"):
+            if child_context.pending_captures:
                 raise Invalid("Pattern does not bind its assigned capture names")
-
-        context.match_required_names = (
-            context.match_required_names | child_context.match_required_names
-        )
-        self._add_match_used_names(context, child_context.match_used_names)
 
     replay_names = False
     check_all_scopes = False
@@ -1496,7 +1469,7 @@ class StdGenerator(AstGenerator):
         # shape because other pattern fields can provide those captures.
         if length == 0 and (
             (node.info.name, attrs[0]) in _capture_list_fields
-            and self._remaining_pattern_names(context)
+            and context.pending_captures
         ):
             return 1
         return length
