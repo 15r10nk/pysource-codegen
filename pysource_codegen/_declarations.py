@@ -5,12 +5,12 @@ import sys
 from collections.abc import Callable, Sequence
 
 from ._generator import Invalid
-from ._scopes import CompilerOrderTransformer, defaults, visit_walrus_bindings
+from ._scopes import CompilerOrderVisitor, defaults, visit_walrus_bindings
 from ._utils import arguments
 from ._values import available_identifiers
 
 
-class ScopeDeclarations(CompilerOrderTransformer):
+class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
     """Resolve declarations in the compiler order of one lexical scope."""
 
     def __init__(

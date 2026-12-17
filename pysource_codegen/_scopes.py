@@ -24,7 +24,7 @@ def defaults(args: ast.arguments) -> list[ast.expr]:
     return [value for value in [*args.defaults, *args.kw_defaults] if value is not None]
 
 
-class CompilerOrderTransformer(ast.NodeTransformer):
+class CompilerOrderVisitor(ast.NodeVisitor):
     # Name resolution can change identifiers in place, but never replaces
     # expressions. Only statement lists can replace a pending nonlocal.
     def visit_Lambda(self, node: ast.Lambda):
@@ -65,7 +65,7 @@ class CompilerOrderTransformer(ast.NodeTransformer):
         return node
 
 
-class _ScopeNames(CompilerOrderTransformer):
+class _ScopeNames(CompilerOrderVisitor):
     def __init__(self) -> None:
         self.names: list[ast.Name] = []
 
@@ -87,7 +87,7 @@ def scope_names(node: ast.AST | None) -> list[ast.Name]:
     return visitor.names
 
 
-class _WalrusBindings(CompilerOrderTransformer):
+class _WalrusBindings(CompilerOrderVisitor):
     def __init__(self, visit_binding: Callable[[ast.AST], object]):
         self.visit_binding = visit_binding
 
@@ -115,7 +115,7 @@ class _ComprehensionState:
     in_target: bool = False
 
 
-class _WalrusTargets(CompilerOrderTransformer):
+class _WalrusTargets(CompilerOrderVisitor):
     def __init__(
         self,
         pending: set[ast.Name],

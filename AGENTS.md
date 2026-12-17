@@ -186,7 +186,7 @@ handlers when finally is empty and forbid `else` without handlers. A bare handle
 is allowed only at the last planned position; `except*` always requires a type.
 When compiler limits rule out handlers, ordinary try nodes must select finally.
 
-`CompilerOrderTransformer` centralizes expression-scope traversal. Lambda defaults
+`CompilerOrderVisitor` centralizes expression-scope traversal. Lambda defaults
 and the first comprehension iterable are visited outside their body scope;
 targets, filters and results follow compiler order (dict value before key).
 Function and class bodies are queued on the enclosing lexical scope. Once that
