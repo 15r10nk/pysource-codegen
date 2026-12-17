@@ -9,6 +9,7 @@ from typing import Callable
 from typing import ClassVar
 
 from . import _blocks
+from .ast_info import comprehensions
 from ._declarations import ScopeDeclarations
 from ._values import StringValues
 from ._values import EscapeFreeConstants
@@ -28,6 +29,7 @@ from ._utils import arguments
 from ._utils import interpolation_text_matches
 from ._utils import unparse
 from .types import BuiltinNodeType
+from .types import Field
 from pysource_codegen._generator import AstGenerator
 from pysource_codegen._generator import Context
 from pysource_codegen._generator import DeferredScope
@@ -45,7 +47,6 @@ py313plus = (3, 13) <= sys.version_info
 py314plus = (3, 14) <= sys.version_info
 py315plus = (3, 15) <= sys.version_info
 
-comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
 _type_parameter_nodes = ("TypeVar", "TypeVarTuple", "ParamSpec")
 
 _comprehension_results = {
@@ -135,14 +136,6 @@ def _is_generic_annotation(node: NodeRef, position: tuple[str, str]) -> bool:
     ) and bool(getattr(node.node, "type_params", ()))
 
 
-_linked_list_fields: dict[str, tuple[str, ...]] = {
-    "MatchClass": ("kwd_attrs", "kwd_patterns"),
-    "MatchMapping": ("patterns", "keys"),
-    "arguments": ("kw_defaults", "kwonlyargs"),
-    "Compare": ("ops", "comparators"),
-    "Dict": ("keys", "values"),
-}
-
 # Include the representative field for each linked group.
 _capture_list_fields = {
     ("MatchSequence", "patterns"),
@@ -210,21 +203,6 @@ _minimum_list_lengths = {
 }
 
 # Earlier fields supply information used to constrain later ones.
-_fields_first = {
-    "match_case": ("guard", "pattern", "body"),
-    "alias": ("asname",),
-    "Try": ("finalbody", "handlers", "body", "orelse"),
-    "TryStar": ("finalbody", "handlers", "body", "orelse"),
-    **dict.fromkeys(comprehensions, ("generators",)),
-    "comprehension": ("is_async",),
-    "AnnAssign": ("value",),  # Allows or forbids a starred subscript target.
-    # Generic annotations need the already-selected type parameters.
-    "FunctionDef": ("type_params",),
-    "AsyncFunctionDef": ("type_params",),
-    "ClassDef": ("type_params",),
-}
-
-
 # The expression grammar inside value patterns and mapping keys is deliberately
 # small. Constant values are checked separately by the shared predicate below.
 _pattern_children = {
@@ -1368,7 +1346,7 @@ class StdGenerator(AstGenerator):
             ctx.in_typed_func_annotation_in_class = False
 
         ctx.in_ann_assign_target = position == ("AnnAssign", "target")
-        # Since attr_order generates AnnAssign.value before AnnAssign.target,
+        # Since the schema generates AnnAssign.value before AnnAssign.target,
         # node.node.value is already set at this point.  Capture it so the
         # subscript-slice check below can allow Starred when value is present.
         if ctx.in_ann_assign_target:
@@ -1603,10 +1581,11 @@ class StdGenerator(AstGenerator):
     def defer_field(
         self,
         node: NodeRef,
-        attr: str,
+        field: Field,
         context: Context,
-        generate: Callable[[str, Context], None],
+        generate: Callable[[Field, Context], None],
     ) -> bool:
+        attr = field.name
         owner = node.node
         if (
             not self.replay_names
@@ -1631,7 +1610,7 @@ class StdGenerator(AstGenerator):
             def generate_body() -> None:
                 body_context = context.copy()
                 body_context.scope = DeferredScope(visible=enclosing.visible)
-                generate(attr, body_context)
+                generate(field, body_context)
                 body = ast.Module(body=owner.body, type_ignores=[])
                 self._finish_scope(body, body_context, owner)
 
@@ -1797,17 +1776,6 @@ class StdGenerator(AstGenerator):
                     assert owner.field_length is not None
                     return handler.parent_attr_index == owner.field_length - 1
         return True
-
-    def attr_order(self, ast_type_name: str, field_names: list[str]) -> list[str]:
-        first = _fields_first.get(ast_type_name)
-        if first is None:
-            return field_names
-        return [name for name in first if name in field_names] + [
-            name for name in field_names if name not in first
-        ]
-
-    def same_length(self) -> dict[str, tuple[str, ...]]:
-        return _linked_list_fields
 
 
 StdGenerator._child_dispatch = {

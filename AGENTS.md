@@ -54,10 +54,8 @@ run_all.py                # Run tests across multiple Python versions
 `get_info()` builds and caches the schema from the running Python's `ast` class docstrings.
 
 - **`NodeType`** — a concrete AST node.
-  `fields` maps `attr_name → (child_type_name, quantity)` where quantity is:
-  - `""` — exactly one child
-  - `"?"` — optional (may be `None`)
-  - `"*"` — a list of zero or more children
+  `fields` holds ordered `Field` objects with a name, type name, optionality and
+  repetition flag. `linked_fields` share a single length during traversal.
 
 - **`UnionNodeType`** — a named choice between several node type names (e.g. `"stmt"` or `"expr"`).
 
@@ -92,9 +90,8 @@ Abstract base class for generation.  Subclasses override hooks:
 | `check_child(node, child_name, context)` | Raise `Invalid` if a contextual rule forbids this child |
 | `child_allowed(node, ast_type_name, child_name, context)` | Check static and contextual restrictions for a known candidate |
 | `choose_child_type(child, info, ast_type_name, stop, context)` | Select a concrete union member before the shared generation step |
-| `defer_field(node, attr, context, generate)` | Return true for fields completed later |
+| `defer_field(node, field, context, generate)` | Return true for fields completed later |
 | `finish_generation(tree, context)` | Complete the outer scope and drain deferred bodies |
-| `same_length()` | Declare which attribute pairs must have the same list length (e.g. `Compare.ops` / `Compare.comparators`) |
 | `min_attr_length(type_name, attr_name)` | Minimum list length for an attribute |
 | `none_allowed(parent, parents)` | Whether a `?`-quantity field may be `None` here |
 | `allowed_placements(child, context)` | Shared allowed decisions for optional fields (`Placement.CHILD` or `Placement.NONE`) |
@@ -216,7 +213,7 @@ The production subclass.  Contains all the rules that make the generated code co
   local field constraints, including expression contexts and conversion flags.
 - `_finish_scope` — resolves pending walrus names and declarations, then drains
   deferred bodies.
-- `same_length` — enforces same-length pairs for `Compare`, `Dict`, `MatchClass`, `MatchMapping`, `arguments`.
+- `NodeType.linked_fields` — enforces same-length pairs for `Compare`, `Dict`, `MatchClass`, `MatchMapping`, `arguments`.
 
 ### `AstChecker`  (`_checker.py`)
 
@@ -300,7 +297,7 @@ problems with the unparsing should be fixed in vendor/ast_decompiler (with a tes
 3. **Lexical-scope completion** runs in `StdGenerator._finish_scope`. Keep local
    constraints in the shared field and node rules.
 
-4. **List-length constraints** go in `StdGenerator.attr_length_bounds` and `StdGenerator.same_length`. Use `choose_list_length` for sampling decisions that do not restrict replay.
+4. **List-length constraints** go in `StdGenerator.attr_length_bounds` and `ast_info._linked_list_fields`. Use `choose_list_length` for sampling decisions that do not restrict replay.
 
 5. **New AST node types** are discovered from the running interpreter. Add
    grammar or placement rules where the AST schema alone is insufficient.

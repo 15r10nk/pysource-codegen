@@ -8,12 +8,35 @@ from typing import cast
 from typing import Literal
 
 from .types import BuiltinNodeType
+from .types import Field
 from .types import NodeType
 from .types import UnionNodeType
 
 # Narrow, reusable aliases for literals used in the type model
 BuiltinKind = Literal["identifier", "int", "string", "constant"]
-FieldQuantity = Literal["?", "*", "*?", ""]
+comprehensions = ("GeneratorExp", "ListComp", "SetComp", "DictComp")
+
+_linked_list_fields: dict[str, tuple[str, ...]] = {
+    "MatchClass": ("kwd_attrs", "kwd_patterns"),
+    "MatchMapping": ("patterns", "keys"),
+    "arguments": ("kw_defaults", "kwonlyargs"),
+    "Compare": ("ops", "comparators"),
+    "Dict": ("keys", "values"),
+}
+
+_fields_first: dict[str, tuple[str, ...]] = {
+    "match_case": ("guard", "pattern", "body"),
+    "alias": ("asname",),
+    "Try": ("finalbody", "handlers", "body", "orelse"),
+    "TryStar": ("finalbody", "handlers", "body", "orelse"),
+    **dict.fromkeys(comprehensions, ("generators",)),
+    "comprehension": ("is_async",),
+    "AnnAssign": ("value",),  # Allows or forbids a starred subscript target.
+    # Generic annotations need the already-selected type parameters.
+    "FunctionDef": ("type_params",),
+    "AsyncFunctionDef": ("type_params",),
+    "ClassDef": ("type_params",),
+}
 
 
 type_infos: dict[str, NodeType | BuiltinNodeType | UnionNodeType] = {}
@@ -35,15 +58,18 @@ def get_info(name: str) -> NodeType | BuiltinNodeType | UnionNodeType:
         if doc:
             m = re.fullmatch(r"(\w*)", doc)
             if m:
-                nt_node: NodeType = NodeType(fields={}, ast_type=getattr(ast, name))
+                nt_node = NodeType([], (), getattr(ast, name))
                 type_name = m.group(1)
                 type_infos[type_name] = nt_node
             else:
                 m = re.fullmatch(r"(\w*)\((.*)\)", doc)
                 if m:
-                    nt_node = NodeType(fields={}, ast_type=getattr(ast, name))
+                    nt_node = NodeType(
+                        [], _linked_list_fields.get(name, ()), getattr(ast, name)
+                    )
                     type_name = m.group(1)
                     type_infos[type_name] = nt_node
+                    fields = {}
                     for string_field in m.group(2).split(","):
                         field_type, field_name = string_field.split()
                         quantity = ""
@@ -60,11 +86,17 @@ def get_info(name: str) -> NodeType | BuiltinNodeType | UnionNodeType:
                         ):
                             quantity = "*?"
 
-                        nt_node.fields[field_name] = (
+                        fields[field_name] = Field(
+                            field_name,
                             field_type,
-                            cast(FieldQuantity, quantity),
+                            optional="?" in quantity,
+                            repeated="*" in quantity,
                         )
                         get_info(field_type)
+                    for attr in _fields_first.get(name, ()):
+                        if attr in fields:
+                            nt_node.fields.append(fields.pop(attr))
+                    nt_node.fields.extend(fields.values())
                 elif doc.startswith(f"{name} = "):
                     doc = doc.split(" = ", 1)[1]
                     nt_union = UnionNodeType(options=[])

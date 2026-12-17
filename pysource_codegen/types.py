@@ -1,6 +1,5 @@
 import ast
 from dataclasses import dataclass
-from typing import Dict
 from typing import List
 from typing import Literal
 from typing import Tuple
@@ -8,12 +7,18 @@ from typing import Type
 from typing import Union
 
 
+@dataclass(frozen=True)
+class Field:
+    name: str
+    type_name: str
+    optional: bool
+    repeated: bool
+
+
 @dataclass
 class NodeType:
-    fields: Dict[
-        str,
-        Tuple[str, Literal["?", "*", "*?", ""]],
-    ]
+    fields: List[Field]
+    linked_fields: Tuple[str, ...]
     ast_type: Type[ast.AST]
 
 

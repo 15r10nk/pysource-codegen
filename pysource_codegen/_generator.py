@@ -14,6 +14,7 @@ from typing import Union
 from .ast_info import get_info
 from ._blocks import BlockBudget, ComprehensionBudget
 from .types import BuiltinNodeType
+from .types import Field
 from .types import NodeType
 from .types import UnionNodeType
 from ._values import sample_constant
@@ -180,7 +181,7 @@ class Context:
     in_ann_assign_subscript_slice: bool = False
     # True when inside AnnAssign.target and the AnnAssign already has a non-None
     # value.  Meaningful only when in_ann_assign_target is True.  Requires that
-    # attr_order generates AnnAssign.value before AnnAssign.target.
+    # The schema generates AnnAssign.value before AnnAssign.target.
     ann_assign_has_value: bool = (
         False  # True inside FunctionDef.returns, AsyncFunctionDef.returns, arg.annotation of a
     )
@@ -188,7 +189,7 @@ class Context:
     # type-parameterized class, when the function/class is nested inside a ClassDef.
     # On Python 3.12 (not 3.13+), comprehensions and lambdas in these annotation
     # positions raise SyntaxError ("Cannot use comprehension/lambda in annotation scope
-    # within class scope").  Requires attr_order to generate type_params before
+    # within class scope").  Requires the schema to generate type_params before
     # args/returns/bases/keywords for FunctionDef/AsyncFunctionDef/ClassDef.
     # Cleared at function/lambda/class body and comprehension elt/key/value boundaries.
     in_typed_func_annotation_in_class: bool = (
@@ -312,9 +313,6 @@ class AstGenerator:
         """Raise Invalid if this alternative violates a contextual rule."""
         raise NotImplementedError
 
-    def same_length(self) -> dict[str, tuple[str, ...]]:
-        return {}
-
     def min_attr_length(self, type_name: str, attr_name: str) -> int:
         return 0
 
@@ -342,15 +340,6 @@ class AstGenerator:
     ) -> None:
         return None
 
-    def attr_order(self, ast_type_name: str, field_names: list[str]) -> list[str]:
-        """Return the order in which the fields of *ast_type_name* are generated.
-
-        Default: definition order (same as *field_names*).  Override to control
-        which fields are generated first so that earlier fields are already set
-        on ``node.node`` when ``context_before`` is called for later fields.
-        """
-        return field_names
-
     def generate(self, ast_type_name: str, depth: int = 0) -> ast.AST:
         root = NodeRef()
         context = Context()
@@ -365,9 +354,9 @@ class AstGenerator:
     def defer_field(
         self,
         node: NodeRef,
-        attr: str,
+        field: Field,
         context: Context,
-        generate: Callable[[str, Context], None],
+        generate: Callable[[Field, Context], None],
     ) -> bool:
         """Return True if the field will be completed later."""
         return False
@@ -433,18 +422,16 @@ class AstGenerator:
         node.place(new_result)
 
         lengths: dict[str, int] | None = None
-        linked_fields: tuple[str, ...] = ()
 
         def attr_length(attr: str) -> int:
-            nonlocal lengths, linked_fields
+            nonlocal lengths
             if lengths is None:
                 lengths = {}
-                linked_fields = self.same_length().get(ast_type_name, ())
 
             # Linked fields use one length even when a different member is
             # visited first. Replay compares all fields with the original tree.
-            if attr in linked_fields:
-                attr = linked_fields[0]
+            if attr in info.linked_fields:
+                attr = info.linked_fields[0]
             if attr not in lengths:
                 minimum, maximum = self.attr_length_bounds(node, attr, context)
                 if maximum is not None and maximum < minimum:
@@ -459,11 +446,10 @@ class AstGenerator:
 
         self.prepare_node(node, context, attr_length)
 
-        def generate_field(attr_name: str, context: Context) -> None:
-            node_type, quantity = info.fields[attr_name]
-            optional = "?" in quantity
+        def generate_field(field: Field, context: Context) -> None:
+            attr_name = field.name
             indices: range | tuple[None]
-            if "*" in quantity:
+            if field.repeated:
                 setattr(new_result, attr_name, [])
                 length = attr_length(attr_name)
                 node.field_length = length
@@ -475,16 +461,16 @@ class AstGenerator:
             for index in indices:
                 child = node.unknown_attr(attr_name, index)
                 child_context = self.context_before(context, child)
-                if optional and self._should_place_none(child, child_context):
+                if field.optional and self._should_place_none(child, child_context):
                     child.place(None)
                 else:
                     self.child_selected(child, child_context)
-                    self.generate_impl(child, node_type, depth, child_context)
+                    self.generate_impl(child, field.type_name, depth, child_context)
                 self.context_after(context, child_context, child)
 
-        for attr in self.attr_order(ast_type_name, list(info.fields)):
-            if not self.defer_field(node, attr, context, generate_field):
-                generate_field(attr, context)
+        for field in info.fields:
+            if not self.defer_field(node, field, context, generate_field):
+                generate_field(field, context)
 
     def allowed_child_types(
         self, node: NodeRef, ast_type_name: str, context: Context
