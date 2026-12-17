@@ -1162,13 +1162,11 @@ class StdGenerator(AstGenerator):
                 )
             if self.use(forbidden):
                 raise Invalid("Cannot bind __debug__ at this position")
-        if (
-            attr == "name"
-            and isinstance(parent, ast.alias)
-            and parent.asname is None
-            and self.use(value.split(".")[0] == "__debug__")
-        ):
-            raise Invalid("Import binds __debug__ without an alias")
+        if attr == "name" and isinstance(parent, ast.alias):
+            if value == "*" and context.scope_kind != "module":
+                raise Invalid("Star imports are only allowed at module level")
+            if parent.asname is None and self.use(value.split(".")[0] == "__debug__"):
+                raise Invalid("Import binds __debug__ without an alias")
         if (
             attr == "body"
             and isinstance(parent, ast.Module)
