@@ -1,7 +1,8 @@
 import ast
-import sys
 import subprocess
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NamedTuple
 
 
@@ -32,71 +33,26 @@ def has_format_spec_trailing_empty_text() -> bool:
 format_spec_trailing_empty_text = has_format_spec_trailing_empty_text()
 
 
-def _with_capacity(template: str, body: str = "pass", *, loops: bool = False) -> int:
-    """Measure compiler capacity without executing the probe programs."""
+def _capacities() -> dict[str, int]:
     # Some early 3.12 compilers crash instead of rejecting an overflowing
-    # inlined comprehension. Keep the last successfully compiled capacity.
-    probe = """
-import sys
-try:
-    import resource
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-except ImportError:
-    pass
-template, body, loops = sys.argv[1:]
-count = 1
-while True:
-    statement = 'with ' + ', '.join(['manager'] * count) + ':\\n    ' + body.replace('\\n', '\\n    ')
-    if loops == 'True':
-        statement = body
-        for _ in range(count):
-            statement = 'for item in iterable:\\n    ' + statement.replace('\\n', '\\n    ')
-    try:
-        compile(template.format(statement=statement.replace('\\n', '\\n    ')),
-                '<block-limit probe>', 'exec', dont_inherit=True)
-    except SyntaxError as error:
-        if 'too many statically nested blocks' not in error.msg:
-            raise
-        break
-    print(count, flush=True)
-    count += 1
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", probe, template, body, str(loops)],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    if not result.stdout:
-        raise RuntimeError("Block-limit probe failed: " + result.stderr)
-    return int(result.stdout.splitlines()[-1])
-
-
-def _async_comprehension_capacity(block_limit: int) -> int:
-    probe = """
-import sys
-try:
-    import resource
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-except ImportError:
-    pass
-for count in range(1, int(sys.argv[1]) + 2):
-    source = 'result = (item ' + 'async for item in iterable ' * count + ')'
-    try:
-        compile(source, '<block-limit probe>', 'exec', dont_inherit=True)
-    except SyntaxError:
-        break
-    print(count, flush=True)
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", probe, str(block_limit)],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    if not result.stdout:
-        raise RuntimeError("Async comprehension probe failed: " + result.stderr)
-    return int(result.stdout.splitlines()[-1])
+    # inlined comprehension. Keep the last successful depth for each probe
+    # and resume with the remaining probes in a fresh interpreter.
+    measured: dict[str, int] = {}
+    while True:
+        result = subprocess.run(
+            [sys.executable, "-IS", str(Path(__file__).with_name("_probe.py"))],
+            input="".join(f"{key} {value}\n" for key, value in measured.items()),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        for line in result.stdout.splitlines():
+            name, depth = line.split()
+            measured[name] = int(depth)
+        if result.returncode == 0:
+            return measured
+        if not result.stdout or result.returncode == 1:
+            raise RuntimeError("Block-limit probe failed: " + result.stderr)
 
 
 class BlockCost(NamedTuple):
@@ -141,47 +97,25 @@ class CompilerProfile:
 
 def _compiler_profile() -> CompilerProfile:
     cpython = sys.implementation.name == "cpython"
-    block_limit = _with_capacity("{statement}") if cpython else sys.maxsize
+    measured = _capacities() if cpython else {}
+    block_limit = measured.get("limit", sys.maxsize)
     # Early 3.12 compilers can overflow their exception stack without exceeding
     # the compiler block stack. 3.12.2/3 gained one extra exception slot.
-    separate_handlers = (3, 12) <= sys.version_info[:3] < (3, 12, 4)
+    separate_handlers = "generator_loops" in measured
     handler_limit = (
         block_limit + int(sys.version_info[:3] >= (3, 12, 2))
         if separate_handlers
         else sys.maxsize
     )
 
-    def cost(template: str, body: str = "pass") -> BlockCost:
-        if not cpython:
-            return BlockCost()
-        handlers = block_limit - _with_capacity(template, body)
-        blocks = (
-            block_limit - _with_capacity(template, body, loops=True)
-            if separate_handlers
-            else handlers
-        )
-        return BlockCost(blocks, handlers)
+    def cost(name: str) -> BlockCost:
+        handlers = measured.get(name, block_limit)
+        blocks = measured.get(name + "_loops", handlers)
+        return BlockCost(block_limit - blocks, block_limit - handlers)
 
-    generator = cost("def function():\n    {statement}\n    yield\n")
-    coroutine = cost("async def function():\n    {statement}\n")
-    exception_handler = cost("try:\n    pass\nexcept:\n    {statement}\n")
-    named_exception_handler = cost(
-        "try:\n    pass\nexcept Exception as error:\n    {statement}\n"
-    )
-    inline = cost("{statement}", "[item for item in iterable]")
-    class_comprehension = cost(
-        "class Class:\n    {statement}", "[global_name for [] in iterable]"
-    )
-    # Compare measured capacities before accounting for hidden handlers.
-    nested_comprehension_bindings = (
-        cpython
-        and sys.version_info >= (3, 12)
-        and _with_capacity(
-            "{statement}", "[[item for item in iterable] for [] in iterable]"
-        )
-        < block_limit - inline.handlers
-    )
-
+    generator = cost("generator")
+    coroutine = cost("coroutine")
+    inline = cost("inline")
     # CPython gh-156091: before 3.13.16, 3.14.8 and 3.15.1 (also on
     # 3.12), the cleanup for saved comprehension locals uses a handler
     # without consuming a static block. Combined with an implicit await
@@ -198,36 +132,27 @@ def _compiler_profile() -> CompilerProfile:
         generator = BlockCost(generator.blocks, 1)
         coroutine = BlockCost(coroutine.blocks, 1)
 
-    # These details changed in maintenance releases too. Probe the compiler
-    # instead of maintaining patch-version tables in the generation rules.
-    generic_defaults_in_outer_scope = (
-        cpython
-        and sys.version_info >= (3, 12)
-        and _with_capacity(
-            "{statement}",
-            "def function[T](value=[item for item in iterable]):\n    pass",
-        )
-        < block_limit
-    )
-    async_capacity = (
-        _async_comprehension_capacity(block_limit) if cpython else block_limit + 1
-    )
+    # These details changed in maintenance releases too. Compare the raw
+    # capacities before accounting for hidden handlers.
+    nested = measured.get("nested", block_limit) < measured.get("inline", block_limit)
+    generic = measured.get("generic", block_limit) < block_limit
+    async_capacity = measured.get("async", block_limit + 1)
     return CompilerProfile(
         limit=BlockCost(block_limit, handler_limit),
         generator=generator,
         coroutine=coroutine,
-        exception_handler=exception_handler,
-        named_exception_handler=named_exception_handler,
+        exception_handler=cost("handler"),
+        named_exception_handler=cost("named_handler"),
         inline_comprehension=inline,
-        class_comprehension=class_comprehension,
+        class_comprehension=cost("class"),
         generator_expression=BlockCost(
             max(0, block_limit - async_capacity), int(separate_handlers)
         ),
         async_comprehension=BlockCost(int(async_capacity <= block_limit)),
         inline_comprehensions=sys.version_info >= (3, 12),
         lazy_annotations=sys.version_info >= (3, 14),
-        generic_defaults_in_outer_scope=generic_defaults_in_outer_scope,
-        nested_comprehension_bindings=nested_comprehension_bindings,
+        generic_defaults_in_outer_scope=generic,
+        nested_comprehension_bindings=nested,
     )
 
 
