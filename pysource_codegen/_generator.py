@@ -117,18 +117,12 @@ class Context:
     # Walrus expressions are forbidden throughout a comprehension iterable,
     # including inside nested lambdas and comprehensions.
     in_comprehension_iter: bool = False
-    # True inside TypeAlias.value when also inside ClassDef.body
-    in_type_alias_in_class: bool = False
     # Tuple and list elements inherit the context of their unpacking target.
     expr_context: type[ast.expr_context] = ast.Load
     # True inside TypeAlias.value, bounds/defaults, generic function annotations
-    # and generic class bases/keywords (type parameter scope).
+    # and generic class bases/keywords. Comprehensions retain this restriction
+    # because a walrus binds in their enclosing non-comprehension scope.
     in_type_scope: bool = False
-    # True inside a comprehension whose outer non-function scope is a type scope.
-    # Walrus (:=) escapes comprehension scopes, so it would still target the type scope
-    # (which has no enclosing function frame) → SyntaxError.
-    # Cleared at function/lambda/class body boundaries (where walrus assigns locally).
-    in_comprehension_in_type_scope: bool = False
     # Before 3.14 local and postponed annotations are never evaluated.
     in_unevaluated_annotation: bool = False
     # Lazy or postponed annotation expressions forbid direct yield and :=.

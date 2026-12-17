@@ -693,10 +693,8 @@ class StdGenerator(AstGenerator):
             py312plus
             and not py313plus
             and (child_name in comprehensions or child_name == "Lambda")
-            and (
-                (context.in_type_scope and context.scope_kind == "class")
-                or (child_name == "Lambda" and context.in_type_alias_in_class)
-            )
+            and context.in_type_scope
+            and context.scope_kind == "class"
         ):
             raise Invalid("Cannot use this expression in a class annotation scope")
 
@@ -804,16 +802,8 @@ class StdGenerator(AstGenerator):
         if context.comprehension is not None and context.scope_kind == "class":
             # SyntaxError: assignment expression within a comprehension cannot be used in a class body
             raise Invalid
-        if py312plus and (
-            context.in_type_scope or context.in_comprehension_in_type_scope
-        ):
-            # SyntaxError in type scopes (TypeAlias.value, TypeVar.bound, type-param
-            # default_value): the lazy evaluation context has no enclosing function
-            # frame to assign the walrus target into.
-            # Also forbidden when the walrus is inside a comprehension that is itself
-            # nested in a type scope: walrus escapes the comprehension boundary, so it
-            # would still target the type scope (which has no function frame).
-            raise Invalid
+        if context.in_type_scope:
+            raise Invalid("Assignment expression in a type scope")
         if context.in_restricted_annotation:
             raise Invalid
 
@@ -916,7 +906,7 @@ class StdGenerator(AstGenerator):
         if context.comprehension is not None:
             # SyntaxError: 'yield' inside list comprehension
             raise Invalid
-        if py312plus and context.in_type_scope:
+        if context.in_type_scope:
             # SyntaxError in type scopes (TypeAlias.value, TypeVar.bound, type-param
             # default_value): no generator function frame exists to yield from.
             raise Invalid
@@ -1018,7 +1008,6 @@ class StdGenerator(AstGenerator):
         ctx.can_await = kind == "AsyncFunctionDef" or ctx.in_unevaluated_annotation
         ctx.in_loop = False
         ctx.in_comprehension_target = False
-        ctx.in_comprehension_in_type_scope = False
         ctx.in_type_scope = False
         ctx.in_restricted_annotation = False
         if ctx.scope_kind == "function":
@@ -1031,7 +1020,6 @@ class StdGenerator(AstGenerator):
         # Only the first iterable belongs to the enclosing scope.
         if generator:
             ctx.function = None
-            ctx.in_type_scope = False
         if generator or ctx.in_unevaluated_annotation:
             ctx.can_await = True
         elif not py311plus:
@@ -1045,8 +1033,6 @@ class StdGenerator(AstGenerator):
         ctx.in_restricted_annotation = False
 
     def _comprehension_context(self, ctx: Context, kind: str, attr: str) -> None:
-        if ctx.in_type_scope:
-            ctx.in_comprehension_in_type_scope = True
         if attr != "generators":
             _blocks.enter_result(ctx)
             self._enter_comprehension_scope(ctx, kind == "GeneratorExp")
@@ -1095,9 +1081,6 @@ class StdGenerator(AstGenerator):
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = True
 
-        if ctx.scope_kind == "class" and position == ("TypeAlias", "value"):
-            ctx.in_type_alias_in_class = True
-
         if annotation_scope(node, position, compiler_profile):
             ctx.function = None
             _blocks.enter_annotation(ctx)
@@ -1119,10 +1102,8 @@ class StdGenerator(AstGenerator):
         node = child.parent
         assert node is not None
         ctx = context.copy()
-        if kind == "Lambda":
-            ctx.in_type_alias_in_class = False
-            if attr == "body":
-                self._enter_body(ctx, kind)
+        if position == ("Lambda", "body"):
+            self._enter_body(ctx, kind)
         elif kind in comprehensions:
             self._comprehension_context(ctx, kind, attr)
         elif kind == "comprehension":
