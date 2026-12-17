@@ -95,7 +95,7 @@ Abstract base class for generation.  Subclasses override hooks:
 | `attr_length_bounds(node, attr, context)` | Minimum and maximum list lengths for an attribute |
 | `allowed_placements(child, context)` | Shared allowed decisions for optional fields (`Placement.CHILD` or `Placement.NONE`) |
 | `builtin_values(child, context)` | Value domain with `generate(rand)` and `accepts(value)` methods, or `None` for legacy leaf generation |
-| `prepare_node(node, context)` | Prepare nodes with fields and plan capture slots using list lengths |
+| `prepare_node(node, context)` | Initialize node state and choose linked pattern lengths |
 | `context_after(context, child_context, child)` | Check completed fields and advance shared state without repairing the field |
 | `use(condition=True)` | Guard restrictions so the valid-source probe can disable one reachable decision per run |
 | `prepare_optional_child(child, context)` | Record an optional child decision before generating its contents |
@@ -135,6 +135,11 @@ effective mapping key is already in use.
 Mapping patterns collect completed literal keys in a per-pattern set. The value
 domain excludes collisions when selecting a direct literal, unary operand or the
 last component of a complex literal. Dynamic attribute keys are left to runtime.
+Capture allocation uses the chosen list lengths to locate the final subpattern.
+Only mapping patterns can still bind a name afterwards via `**rest`. The checker
+collects requested captures once per case. Both paths check the names actually
+bound by each completed child.
+
 Case guards are generated before patterns. Shared placement rules allow an
 irrefutable pattern only in the final case (or a guarded case), and only in the
 last OR alternative. Container subpatterns reset that restriction. Cases and OR

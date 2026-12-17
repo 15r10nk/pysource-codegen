@@ -121,8 +121,6 @@ class Context:
     in_match_case_pattern: bool = False
     # Irrefutable patterns require the last alternative/case, unless guarded.
     allow_irrefutable_pattern: bool = True
-    # Capture-bearing child slots of the node currently being assembled.
-    match_capture_slots: tuple[tuple[str, int | None], ...] = ()
     # Planned length of the nearest OR pattern's alternatives.
     match_or_pattern_count: int = 0
     # Whether the enclosing MatchAs still has a capture available for its name.

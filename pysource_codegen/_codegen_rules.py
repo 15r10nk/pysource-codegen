@@ -352,7 +352,6 @@ class StdGenerator(AstGenerator):
             node, kind, context, self.attr_length
         ):
             raise Invalid("Compiler block limit exceeded")
-        context.match_capture_slots = ()
         prepare = self._preparations.get(kind)
         if prepare is not None:
             prepare(self, node, context)
@@ -390,28 +389,14 @@ class StdGenerator(AstGenerator):
         value = node.node
         if isinstance(value, ast.MatchClass):
             context.keyword_names = set()
-        slots: list[tuple[str, int | None]] = []
-        if isinstance(value, ast.MatchOr):
+            # Positional and keyword patterns share the same captures.
+            self.attr_length(node, "patterns", context)
+            self.attr_length(node, "kwd_patterns", context)
+        elif isinstance(value, ast.MatchMapping):
+            context.pattern_keys = set()
+        elif isinstance(value, ast.MatchOr):
             context.match_or_pattern_count = self.attr_length(node, "patterns", context)
             context.match_or_required_names = self._remaining_pattern_names(context)
-        elif isinstance(value, ast.MatchAs):
-            slots = [("pattern", None), ("name", None)]
-        elif isinstance(value, ast.MatchStar):
-            slots = [("name", None)]
-        elif isinstance(value, (ast.MatchSequence, ast.MatchMapping, ast.MatchClass)):
-            if isinstance(value, ast.MatchMapping):
-                context.pattern_keys = set()
-            attrs = (
-                ("patterns", "kwd_patterns")
-                if isinstance(value, ast.MatchClass)
-                else ("patterns",)
-            )
-            for attr in attrs:
-                length = self.attr_length(node, attr, context)
-                slots.extend((attr, i) for i in range(length))
-            if isinstance(value, ast.MatchMapping):
-                slots.append(("rest", None))
-        context.match_capture_slots = tuple(slots)
 
     _preparations: ClassVar[dict[
         str, Callable[[StdGenerator, NodeRef, Context], None]
@@ -425,10 +410,7 @@ class StdGenerator(AstGenerator):
         "Await": _prepare_suspension,
         "arguments": _prepare_arguments,
         "Call": _prepare_call,
-        "MatchAs": _prepare_pattern,
-        "MatchStar": _prepare_pattern,
         "MatchMapping": _prepare_pattern,
-        "MatchSequence": _prepare_pattern,
         "MatchClass": _prepare_pattern,
         "MatchOr": _prepare_pattern,
     }
@@ -454,21 +436,24 @@ class StdGenerator(AstGenerator):
         self, context: Context, node: NodeRef, attr: str, index: int | None
     ) -> frozenset[str]:
         """Allocate captures without leaving later children unable to finish."""
-        slot = (attr, index)
-        if slot not in context.match_capture_slots:
-            return frozenset()
         remaining = self._remaining_pattern_names(context)
-        following = context.match_capture_slots[
-            context.match_capture_slots.index(slot) + 1 :
-        ]
-        capacity = sum(
-            1 if name in ("name", "rest") else len(remaining) for name, _ in following
-        )
-        minimum = max(0, len(remaining) - capacity)
-        maximum = min(1, len(remaining)) if attr in ("name", "rest") else len(remaining)
-        # A nonempty MatchAs.pattern requires its own target name as well.
-        if attr == "pattern":
-            maximum = max(0, len(remaining) - 1)
+        count = len(remaining)
+        if attr in ("name", "rest"):
+            minimum, maximum = count, min(1, count)
+        elif attr == "pattern":
+            # MatchAs must keep one name for its own binding.
+            minimum = maximum = max(0, count - 1)
+        elif attr in ("patterns", "kwd_patterns"):
+            assert index is not None
+            last = index == self.attr_length(node, attr, context) - 1
+            if node.info.name == "MatchClass" and attr == "patterns":
+                last = last and not node.lengths["kwd_attrs"]
+            # The last subpattern must finish, except for a possible **rest.
+            reserve = 1 if node.info.name == "MatchMapping" else 0
+            minimum = max(0, count - reserve) if last else 0
+            maximum = count
+        else:
+            return frozenset()
         if minimum > maximum:
             raise Invalid("Too many captures for the remaining fields")
         names = self._choose_match_names(node, attr, index, remaining, minimum, maximum)
@@ -1358,10 +1343,7 @@ class StdGenerator(AstGenerator):
                 )
             self._add_match_used_names(child_context, (value,))
 
-        if attr in ("pattern", "patterns", "kwd_patterns") and (
-            (attr, child.parent_attr_index) in context.match_capture_slots
-            or kind in ("MatchOr", "match_case")
-        ):
+        if attr in ("pattern", "patterns", "kwd_patterns"):
             if child_context.match_used_names != child_context.match_required_names:
                 raise Invalid("Pattern does not bind its assigned capture names")
 
