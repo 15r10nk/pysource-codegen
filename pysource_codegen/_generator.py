@@ -8,7 +8,6 @@ from enum import auto
 from enum import Enum
 from functools import cached_property, lru_cache
 from math import log1p
-from typing import Callable
 from typing import Literal
 from typing import Union
 
@@ -63,7 +62,7 @@ class FunctionState:
 class DeferredScope:
     """Bodies to generate once this lexical scope's bindings are known."""
 
-    bodies: list[Callable[[], None]] = field(default_factory=list)
+    bodies: list[tuple[NodeRef, Field, Context, int]] = field(default_factory=list)
     has_declarations: bool = False
     annotated_names: set[str] = field(default_factory=set)
     walrus_targets: set[ast.Name] = field(default_factory=set)
@@ -76,7 +75,7 @@ class Context:
 
     Children that change local flags receive a shallow copy.
     Scalar flags are private to the child. Block budgets and per-list name state
-    stay shared to retain constraints between siblings; capture plans are immutable.
+    stay shared. Each subpattern consumes its assigned capture names.
     """
 
     scope: DeferredScope = field(default_factory=DeferredScope)

@@ -1275,17 +1275,10 @@ class StdGenerator(AstGenerator):
         if attr == "names" and isinstance(owner, (ast.Global, ast.Nonlocal)):
             context.scope.has_declarations = True
             return not self.replay_names
-        if attr == "body" and isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            enclosing = context.scope
-
-            def generate_body() -> None:
-                body_context = context.copy()
-                body_context.scope = DeferredScope(visible=enclosing.visible)
-                self.generate_field(node, field, body_context, depth)
-                body = ast.Module(body=owner.body, type_ignores=[])
-                self._finish_scope(body, body_context, owner)
-
-            enclosing.bodies.append(generate_body)
+        if attr == "body" and isinstance(
+            owner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            context.scope.bodies.append((node, field, context, depth))
             return True
         return False
 
@@ -1318,13 +1311,21 @@ class StdGenerator(AstGenerator):
             type_params = {param.name for param in getattr(owner, "type_params", ())}
             inherited.visible = (inherited.visible - type_params) | {"__class__"}
 
-        # Each callback owns a new scope. Deeper bodies only start after the
-        # callback has finished its own statements and resolved declarations.
         if owner is not None:
             assert isinstance(tree, ast.Module)
             owner.body = tree.body
-        for generate_body in inherited.bodies:
-            generate_body()
+
+        # Nested bodies inherit the completed bindings of this scope.
+        for node, field, enclosing, depth in inherited.bodies:
+            definition = node.node
+            assert isinstance(
+                definition, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            )
+            body_context = enclosing.copy()
+            body_context.scope = DeferredScope(visible=inherited.visible)
+            self.generate_field(node, field, body_context, depth)
+            body = ast.Module(body=definition.body, type_ignores=[])
+            self._finish_scope(body, body_context, definition)
         inherited.bodies.clear()
         return tree
 
