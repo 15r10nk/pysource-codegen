@@ -236,11 +236,18 @@ def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
         kind = "real"
     elif position == ("BinOp", "right"):
         kind = "imaginary"
-        assert node.parent is not None
-        key = node.parent
+        assert key.parent is not None
+        key = key.parent
         assert isinstance(key.node, ast.BinOp)
-        offset = ast.literal_eval(key.node.left)
-        sign = -1 if isinstance(key.node.op, ast.Sub) else 1
+        # A source probe can bypass the real-literal rule on the left.
+        try:
+            offset = ast.literal_eval(key.node.left)
+        except (ValueError, TypeError) as error:
+            raise Invalid("Expected a real literal in a complex pattern") from error
+        if type(offset) not in (int, float):
+            raise Invalid("Expected a real literal in a complex pattern")
+        if isinstance(key.node.op, ast.Sub):
+            sign = -sign
     # The key is registered only after its value has been chosen and checked.
     excluded = context.pattern_keys if key.position == ("MatchMapping", "keys") else ()
     return PatternValues(kind, excluded, offset, sign)
