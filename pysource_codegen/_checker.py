@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import ast
+from keyword import iskeyword
 import sys
+from unicodedata import is_normalized
 
 from pysource_codegen._codegen_rules import StdGenerator
 from pysource_codegen._generator import Context
@@ -13,6 +15,32 @@ from pysource_codegen._utils import equal_ast
 from pysource_codegen._values import is_literal_constant
 from pysource_codegen.types import BuiltinNodeType
 from pysource_codegen.types import Field
+
+
+def _identifier(name: str) -> bool:
+    # Parsing normalizes identifiers, so the AST must already be canonical.
+    return (
+        name.isidentifier()
+        and not iskeyword(name)
+        and (name.isascii() or is_normalized("NFKC", name))
+    )
+
+
+def _identifier_field(child: NodeRef, value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    if _identifier(value):
+        return True
+    if child.position == ("alias", "name"):
+        if value == "*":
+            return True  # The shared import rule checks the surrounding statement.
+        assert child.parent is not None
+        owner = child.parent.parent
+        if owner is None or not isinstance(owner.node, ast.Import):
+            return False
+    elif child.position != ("ImportFrom", "module"):
+        return False
+    return all(_identifier(part) for part in value.split("."))
 
 
 class AstChecker(StdGenerator):
@@ -125,7 +153,9 @@ class AstChecker(StdGenerator):
         target_value = child.target
         # Optional None values are handled by choose_placement before replay.
         # A constant may itself be None; the other builtin kinds require values.
-        if info.kind in ("identifier", "string") and not isinstance(target_value, str):
+        if info.kind == "identifier" and not _identifier_field(child, target_value):
+            raise Invalid
+        if info.kind == "string" and not isinstance(target_value, str):
             raise Invalid
         if info.kind == "int" and not isinstance(target_value, int):
             raise Invalid
