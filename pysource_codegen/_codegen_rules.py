@@ -597,15 +597,22 @@ class StdGenerator(AstGenerator):
         context: Context,
     ) -> None:
         position = child.position
-        if position == ("Interpolation", "str") and self.use():
+        if info.kind == "identifier":
+            if position in _match_bindings:
+                if len(context.pending_captures) != 1:
+                    raise Invalid("Expected one capture name")
+                (name,) = context.pending_captures
+                child.place(name)
+                return
+            used_names = _identifier_names(position, context)
+            if used_names is not None and self.use():
+                child.place(self.rand.choice(available_identifiers(used_names)))
+                return
+        elif position == ("Interpolation", "str") and self.use():
             # Derive expression text when unparsing, including after scope changes.
             child.place(None)
             return
-        used_names = _identifier_names(position, context)
-        if used_names is not None and self.use():
-            child.place(self.rand.choice(available_identifiers(used_names)))
-            return
-        if position == ("ImportFrom", "level"):
+        elif position == ("ImportFrom", "level"):
             assert child.parent is not None
             node = child.parent.node
             assert isinstance(node, ast.ImportFrom)
@@ -614,12 +621,6 @@ class StdGenerator(AstGenerator):
                 minimum = 0
             child.place(self.rand.randint(minimum, 5))
             return
-        if position in _match_bindings:
-            remaining = context.pending_captures
-            if remaining:
-                child.place(sorted(remaining)[0])
-                return
-            raise Invalid
         super().generate_BuiltinNodeType(child, info, context)
 
     def allowed_child_types(
