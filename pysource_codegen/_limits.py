@@ -172,6 +172,16 @@ def _compiler_profile() -> CompilerProfile:
     class_comprehension = cost(
         "class Class:\n    {statement}", "[global_name for [] in iterable]"
     )
+    # Compare measured capacities before accounting for hidden handlers.
+    nested_comprehension_bindings = (
+        cpython
+        and sys.version_info >= (3, 12)
+        and _with_capacity(
+            "{statement}", "[[item for item in iterable] for [] in iterable]"
+        )
+        < block_limit - inline.handlers
+    )
+
     # CPython gh-156091: before 3.13.16, 3.14.8 and 3.15.1 (also on
     # 3.12), the cleanup for saved comprehension locals uses a handler
     # without consuming a static block. Combined with an implicit await
@@ -198,14 +208,6 @@ def _compiler_profile() -> CompilerProfile:
             "def function[T](value=[item for item in iterable]):\n    pass",
         )
         < block_limit
-    )
-    nested_comprehension_bindings = (
-        cpython
-        and sys.version_info >= (3, 12)
-        and _with_capacity(
-            "{statement}", "[[item for item in iterable] for [] in iterable]"
-        )
-        < _with_capacity("{statement}", "[item for item in iterable]")
     )
     async_capacity = (
         _async_comprehension_capacity(block_limit) if cpython else block_limit + 1
