@@ -55,29 +55,24 @@ compile(ast.fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)
 
 
 def _copy_tree(tree: ast.Module) -> ast.Module:
-    """Keep normalization from changing the AST supplied by the caller."""
-    try:
-        return copy.deepcopy(tree)
-    except TypeError:
-        # CPython 3.15 can compile an implicit keyword.arg default but fail
-        # to reconstruct the same node during deepcopy.
-        keywords = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.keyword)
-            and "arg" not in vars(node)
-            and getattr(node, "arg", False) is None
-        ]
-        if not keywords:
-            raise
+    """Copy AST fields and lists, sharing immutable leaves and source locations."""
 
-        # Register every copy first so nested keywords refer to their copies.
-        memo = {id(node): ast.keyword.__new__(type(node)) for node in keywords}
-        for node in keywords:
-            keyword = memo[id(node)]
-            vars(keyword).update(copy.deepcopy(vars(node), memo))
-            keyword.arg = None
-        return copy.deepcopy(tree, memo)
+    def clone(node: ast.AST) -> ast.AST:
+        # Bypass constructors. Some 3.15 releases cannot reconstruct a
+        # keyword with an implicit arg=None via deepcopy or pickle.
+        result = type(node).__new__(type(node))
+        vars(result).update(vars(node))
+        for field, value in ast.iter_fields(node):
+            if isinstance(value, ast.AST):
+                value = clone(value)
+            elif isinstance(value, list):
+                value = [clone(x) if isinstance(x, ast.AST) else x for x in value]
+            setattr(result, field, value)
+        return result
+
+    result = clone(tree)
+    assert isinstance(result, ast.Module)
+    return result
 
 
 def _normalize_roundtrip(tree: ast.Module) -> None:
