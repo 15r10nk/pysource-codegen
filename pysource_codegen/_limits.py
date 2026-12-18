@@ -102,10 +102,10 @@ def calc_f_string_expr_limit() -> int:
             ns = "f" + q + "{" + s + "}" + q
 
             try:
-                eval(ns)
+                compile(ns, "<f-string probe>", "eval", dont_inherit=True)
                 s = ns
                 break
-            except:
+            except SyntaxError:
                 continue
         else:
             return n
@@ -119,8 +119,8 @@ def calc_f_string_format_limit() -> int:
         s = "{2:" + s + "}"
 
         try:
-            eval(f"f'{s}'")
-        except:
+            compile(f"f'{s}'", "<f-string probe>", "eval", dont_inherit=True)
+        except SyntaxError:
             break
         n += 1
 
