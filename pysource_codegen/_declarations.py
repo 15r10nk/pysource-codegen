@@ -18,7 +18,6 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         *,
         parameters: set[str],
         scope: DeferredScope,
-        type_parameters: frozenset[str],
         is_module_scope: bool,
         separate_annotations: bool,
         choose_names: Callable[[Sequence[str]], list[str]],
@@ -28,7 +27,6 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         self.used_nonlocals: set[str] = set()
         self.used_globals: set[str] = set()
         self.scope = scope
-        self.type_parameters = type_parameters
         self.annotated_names = set() if is_module_scope else scope.annotated_names
         self.is_module_scope = is_module_scope
         self.separate_annotations = separate_annotations
@@ -59,9 +57,9 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         return node
 
     def visit_Nonlocal(self, node: ast.Nonlocal) -> ast.stmt:
-        forbidden = self.used_names, self.used_globals, self.type_parameters
+        forbidden = self.used_names, self.used_globals, self.scope.type_params
         if not hasattr(node, "names"):
-            allowed = self.scope.visible.difference(*forbidden, self.annotated_names)
+            allowed = self.scope.bound.difference(*forbidden, self.annotated_names)
             if not allowed:
                 # The statement is still pending. Complete the slot as Pass.
                 return ast.Pass()
@@ -69,7 +67,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         symbols = {self.scope.mangle(name) for name in node.names}
         if (
             not symbols
-            or not self.scope.visible.issuperset(symbols)
+            or not self.scope.bound.issuperset(symbols)
             or any(not names.isdisjoint(symbols) for names in forbidden)
         ):
             raise Invalid("Invalid nonlocal binding")

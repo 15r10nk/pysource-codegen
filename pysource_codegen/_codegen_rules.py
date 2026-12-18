@@ -854,7 +854,9 @@ class StdGenerator(AstGenerator):
     def _check_nonlocal(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
-        if context.scope_kind == "module" or self.use(not context.scope.visible):
+        if context.scope_kind == "module" or self.use(
+            context.scope.bound <= context.scope.type_params
+        ):
             raise Invalid
 
     def _check_return(
@@ -1417,19 +1419,25 @@ class StdGenerator(AstGenerator):
                 inherited, self._choose_walrus_name, replaying=self.replaying
             )
 
-        # Only functions contribute local names to their nested bodies.
+        params = getattr(owner, "type_params", ())
+        if params:
+            symbols = {inherited.mangle(param.name) for param in params}
+            if len(symbols) != len(params):
+                raise Invalid("Duplicate type parameter")
+            inherited.bound |= symbols
+            inherited.type_params |= symbols
+
+        # A class local can shadow a type parameter without adding a
+        # closure binding. Otherwise only functions need a scan for locals.
         if inherited.has_declarations or (
-            inherited.bodies and isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef))
+            inherited.bodies
+            and owner is not None
+            and (inherited.type_params or not isinstance(owner, ast.ClassDef))
         ):
             tree = self._resolve_declarations(tree, context, owner)
 
-        if isinstance(owner, ast.ClassDef):
-            params = getattr(owner, "type_params", ())
-            symbols = {inherited.mangle(param.name) for param in params}
-            if len(symbols) != len(params):
-                raise Invalid("Duplicate class type parameter")
-            if inherited.bodies:
-                inherited.visible = (inherited.visible - symbols) | _class_cells
+        if isinstance(owner, ast.ClassDef) and inherited.bodies:
+            inherited.bound |= _class_cells
 
         if owner is not None:
             assert isinstance(tree, ast.Module)
@@ -1461,25 +1469,24 @@ class StdGenerator(AstGenerator):
             if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef))
             else set()
         )
-        type_params = frozenset(
-            inherited.mangle(param.name) for param in getattr(owner, "type_params", ())
-        )
         declarations = ScopeDeclarations(
             parameters=parameters,
             scope=inherited,
-            type_parameters=type_params,
             is_module_scope=owner is None,
             separate_annotations=_separate_annotation_scope(context),
             choose_names=self._choose_declaration_names,
         )
-        if isinstance(owner, ast.ClassDef) and type_params:
+        if isinstance(owner, ast.ClassDef) and getattr(owner, "type_params", None):
             # CPython binds this attribute before visiting the class body.
             declarations.name_assigned("__type_params__")
         tree = declarations.visit(tree)
-        if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            inherited.visible = (
-                (inherited.visible - type_params) | declarations.locals
-            ) - declarations.used_globals
+        if inherited.bodies:
+            if inherited.type_params:
+                inherited.type_params -= declarations.locals - declarations.used_globals
+            if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                inherited.bound = (
+                    inherited.bound | declarations.locals
+                ) - declarations.used_globals
         return tree
 
     def choose_list_length(

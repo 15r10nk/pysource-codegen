@@ -65,7 +65,8 @@ class DeferredScope:
     annotated_names: set[str] = field(default_factory=set)
     # Each deferred target belongs to one top-level statement of this body.
     walrus_targets: dict[ast.Name, ast.AST] = field(default_factory=dict)
-    visible: frozenset[str] = frozenset()
+    bound: frozenset[str] = frozenset()
+    type_params: frozenset[str] = frozenset()
     private_prefix: str = ""
 
     def nested(self, definition: ast.AST) -> DeferredScope:
@@ -73,7 +74,9 @@ class DeferredScope:
         if isinstance(definition, ast.ClassDef):
             name = definition.name.lstrip("_")
             prefix = "_" + name if name else ""
-        return DeferredScope(visible=self.visible, private_prefix=prefix)
+        return DeferredScope(
+            bound=self.bound, type_params=self.type_params, private_prefix=prefix
+        )
 
     def mangle(self, name: str) -> str:
         """Use the nearest class's private name for symbol comparisons only."""
