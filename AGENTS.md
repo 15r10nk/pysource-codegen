@@ -27,7 +27,9 @@ pysource_codegen/         # Main package
   _values.py              # Values protocol and context-free StringValues domains
   _scopes.py              # Shared compiler-order traversal, annotation boundaries and walrus state
   _declarations.py        # Global/nonlocal resolution at lexical scope completion
-  _limits.py              # Runtime detection of f-string nesting limits
+  _syntax.py              # Compiler probes for interpreter-specific syntax rules
+  _limits.py              # F-string nesting limits and compiler block costs
+  _probe.py               # Isolated block measurements and nesting search
   _utils.py               # Helpers: ast_dump, unparse, equal_ast, walk_*, arguments …
   types.py                # Dataclasses for the three schema types
   ast_info.py             # get_info() – reads the running Python's AST schema
@@ -43,6 +45,8 @@ tests/
   invalid_ast_samples/   # AST-construction fixtures defining `tree = ...`
 
 find_new_issue.py         # Script to brute-force find seeds that trigger bugs
+check_source.py           # Compare the checker with Python on existing source files
+minimize_crashes.py       # Replay stored crashes and reduce one input per group
 run_all.py                # Run tests across multiple Python versions
 ```
 
@@ -72,10 +76,10 @@ A lightweight wrapper that tracks the path from the tree root to any node:
 NodeRef(parent, position, parent_attr_index)
 ```
 
-Key methods:
+Key attributes
 - `position` — the parent type and field name, shared with the schema.
 - `target` — during replay, the input value at this position. The checker reads it once from the parent before generating each child.
-- `place(value)` — store the selected value at the reference's position and keep it available for child generation or field validation.
+- `node` — the value under construction. `generate_field` attaches it to its parent before `context_after` runs.
 
 The parent reference keeps list lengths in `lengths`, keyed by the first
 field name of each linked group. Shared placement rules use these lengths to
@@ -108,9 +112,10 @@ dispatching to the concrete node or builtin value. A union and its selected
 type each consume a step of the growth budget. The default selector filters static restrictions, then draws candidates without
 replacement until one passes `check_child`. Sampling weights live in
 `_child_weights`. Rejecting a type removes all its entries from the draw.
-At the growth limit, preferred terminal types are checked first. The valid-source probe
-overrides `choose_child_type` to visit every alternative. All three paths
-resolve walrus targets only in statements that registered them.
+At the growth limit, preferred terminal types are checked first. The valid-source
+probe enumerates alternatives until it disables a single restriction. It reuses
+the common prefix across trials and resumes normal selection after the change.
+All three paths resolve walrus targets only in statements that registered them.
 
 `generate_impl` places the selected concrete node and visits its fields.
 Builtin fields go directly to `choose_builtin` for leaf selection.
