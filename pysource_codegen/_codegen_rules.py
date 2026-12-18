@@ -875,12 +875,15 @@ class StdGenerator(AstGenerator):
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         p_info = node.position
-        if (
-            context.in_omitted_annotation
-            and context.expr_context is ast.Store
-            and p_info != ("Starred", "value")
-        ):
-            return
+        if context.in_omitted_annotation:
+            if context.expr_context is ast.Store and p_info != ("Starred", "value"):
+                return
+            # PEP 701 parses a lone star in a replacement field. Only
+            # bytecode generation rejects it in an evaluated expression.
+            if py312plus and p_info in (
+                ("FormattedValue", "value"), ("Interpolation", "value")
+            ):
+                return
         # py311+: *args can have a TypeVarTuple annotation: def f(*x: *Ts)
         if (
             py311plus
