@@ -51,7 +51,12 @@ def _serve() -> None:
                 compile(source, "<source>", "exec", dont_inherit=True)
             if tree is not None:
                 print("ast", flush=True)
-                compile(ast.fix_missing_locations(tree), "<ast>", "exec", dont_inherit=True)
+                # Parsed and generated trees already carry locations. Only
+                # hand-built fixtures and reduced candidates may need them.
+                try:
+                    compile(tree, "<ast>", "exec", dont_inherit=True)
+                except TypeError:
+                    compile(ast.fix_missing_locations(tree), "<ast>", "exec", dont_inherit=True)
         except (SystemError, AssertionError) as error:
             print("crash", ascii(error), flush=True)
             return
