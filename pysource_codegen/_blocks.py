@@ -11,20 +11,19 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .ast_info import comprehensions
-from ._limits import BlockCost
 from ._limits import compiler_profile as profile
 
 if TYPE_CHECKING:
     from ._generator import Context, NodeRef
 
 _MINIMUM_BLOCKS = {
-    "With": BlockCost(1, 1),
-    "AsyncWith": BlockCost(1, 1),
-    "For": BlockCost(1),
-    "AsyncFor": BlockCost(1, 1),
-    "While": BlockCost(1),
-    "Try": BlockCost(1, 1),
-    "TryStar": BlockCost(2, 2),
+    "With": 1,
+    "AsyncWith": 1,
+    "For": 1,
+    "AsyncFor": 1,
+    "While": 1,
+    "Try": 1,
+    "TryStar": 2,
 }
 _CLEANUP_NODES = ("Name", "NamedExpr", "Yield", "YieldFrom", "Await")
 
@@ -38,22 +37,19 @@ class BlockBudget:
     """One active region; its peak includes its own cost and deepest child."""
 
     parent: BlockBudget | None = None
-    cost: BlockCost = BlockCost()
-    peak: BlockCost = BlockCost()
-    generator_cost: BlockCost = BlockCost()
+    cost: int = 0
+    peak: int = 0
+    generator_cost: int = 0
     class_scope: bool = False
 
     @property
-    def available(self) -> BlockCost:
-        blocks = handlers = 0
+    def available(self) -> int:
+        blocks = 0
         current: BlockBudget | None = self
         while current is not None:
-            blocks += current.cost.blocks
-            handlers += current.cost.handlers
+            blocks += current.cost
             current = current.parent
-        return BlockCost(
-            profile.limit.blocks - blocks, profile.limit.handlers - handlers
-        )
+        return profile.limit - blocks
 
     @property
     def root(self) -> BlockBudget:
@@ -62,46 +58,46 @@ class BlockBudget:
             current = current.parent
         return current
 
-    def fits(self, cost: BlockCost) -> bool:
-        return cost.fits(self.available)
+    def fits(self, cost: int) -> bool:
+        return cost <= self.available
 
-    def require(self, extra: BlockCost) -> bool:
+    def require(self, extra: int) -> bool:
         if not self.fits(extra):
             return False
         current: BlockBudget | None = self
-        peak = self.cost.plus(extra)
-        while current is not None and not peak.fits(current.peak):
-            current.peak = current.peak.maximum(peak)
+        peak = self.cost + extra
+        while current is not None and peak > current.peak:
+            current.peak = peak
             current = current.parent
             if current is not None:
-                peak = peak.plus(current.cost)
+                peak += current.cost
         return True
 
 
 def _reserve_cleanup(
-    current: BlockBudget, costs: dict[BlockBudget, BlockCost], *, apply: bool = False
+    current: BlockBudget, costs: dict[BlockBudget, int], *, apply: bool = False
 ) -> bool:
     """Check all pending costs on the active path before changing any region."""
-    if not costs or all(cost.fits(region.cost) for region, cost in costs.items()):
+    if not costs or all(cost <= region.cost for region, cost in costs.items()):
         return True
 
     updates = []
-    peak = BlockCost()
+    peak = 0
     while True:
         cost = current.cost
         local = current.peak
         if current in costs:
-            cost = cost.maximum(costs[current])
-            local = local.plus(current.cost.increase_to(cost))
+            cost = max(cost, costs[current])
+            local += cost - current.cost
         # A new cleanup frame also covers previously completed siblings.
-        peak = local.maximum(cost.plus(peak))
+        peak = max(local, cost + peak)
         if apply:
             updates.append((current, cost, peak))
         if current.parent is None:
             break
         current = current.parent
 
-    if not peak.fits(profile.limit):
+    if peak > profile.limit:
         return False
     for budget, cost, peak in updates:
         budget.cost = cost
@@ -159,7 +155,7 @@ def binding_cleanup(context: Context, *, binding: bool = True, apply: bool) -> b
             cost = profile.inline_comprehension
             if plan.inner in costs:
                 # The outermost comprehension can also own the class cleanup.
-                cost = cost.maximum(costs[plan.inner])
+                cost = max(cost, costs[plan.inner])
             costs[plan.inner] = cost
             if not profile.nested_comprehension_bindings:
                 break
@@ -176,7 +172,7 @@ def allowed(name: str, context: Context) -> bool:
 def _prepare_scope(name: str, context: Context) -> None:
     if name in comprehensions:
         inline = profile.inline_comprehensions and name != "GeneratorExp"
-        cost = profile.generator_expression if name == "GeneratorExp" else BlockCost()
+        cost = profile.generator_expression if name == "GeneratorExp" else 0
         inner = BlockBudget(parent=context.blocks if inline else None, cost=cost, peak=cost)
         enclosing = context.comprehension
         # An inlined comprehension shares the outer class cleanup region.
@@ -210,23 +206,22 @@ def prepare(node: NodeRef, name: str, context: Context, attr_length) -> bool:
         return True
 
     if name in ("With", "AsyncWith"):
-        length = attr_length(node, "items", context)
-        cost = BlockCost(length, length)
+        cost = attr_length(node, "items", context)
     elif name == "TryStar" and attr_length(node, "finalbody", context):
         # Reserve the mandatory except* handler and finally together before a
         # yield in finally can add cleanup costs to the surrounding function.
-        cost = BlockCost(3, 3)
+        cost = 3
     return context.blocks.require(cost)
 
 
 def enter_body(ctx: Context) -> None:
     function = ctx.function
-    cost = profile.coroutine if function and function.is_async else BlockCost()
+    cost = profile.coroutine if function and function.is_async else 0
     ctx.blocks = BlockBudget(
         cost=cost,
         peak=cost,
         class_scope=ctx.scope_kind == "class",
-        generator_cost=profile.generator if function else BlockCost(),
+        generator_cost=profile.generator if function else 0,
     )
     ctx.comprehension = None
 
@@ -253,7 +248,7 @@ def enter_result(ctx: Context) -> None:
     ctx.blocks = plan.last_loop or plan.inner
 
 
-def _statement_cost(node: NodeRef, position: tuple[str, str]) -> BlockCost | None:
+def _statement_cost(node: NodeRef, position: tuple[str, str]) -> int | None:
     name, attr = position
     cost = 0
     if name in ("With", "AsyncWith") and attr == "body":
@@ -267,7 +262,6 @@ def _statement_cost(node: NodeRef, position: tuple[str, str]) -> BlockCost | Non
             or (name == "For" and attr == "iter")
             or (name == "While" and attr == "test")
         )
-        return BlockCost(cost) if cost else None
     elif name in ("Try", "TryStar"):
         final = bool(getattr(node.node, "finalbody", ()))
         if attr == "finalbody":
@@ -284,8 +278,8 @@ def _statement_cost(node: NodeRef, position: tuple[str, str]) -> BlockCost | Non
             if getattr(node.node, "name")
             else profile.exception_handler
         )
-        cost = max(0, (2 if star else handler.blocks) - 1)
-    return BlockCost(cost, cost) if cost else None
+        cost = max(0, (2 if star else handler) - 1)
+    return cost or None
 
 
 def enter_statement(child: Context, node: NodeRef, position: tuple[str, str]) -> bool:
@@ -304,8 +298,7 @@ def length_max(node: NodeRef, attr: str, context: Context) -> int | None:
     if not (with_items or try_clauses):
         return None
 
-    available = context.blocks.available
-    remaining = min(available.blocks, available.handlers)
+    remaining = context.blocks.available
     if with_items:
         return remaining
     if attr == "finalbody":
@@ -316,29 +309,22 @@ def length_max(node: NodeRef, attr: str, context: Context) -> int | None:
             2
             if name == "TryStar"
             else min(
-                profile.exception_handler.blocks,
-                profile.named_exception_handler.blocks,
+                profile.exception_handler,
+                profile.named_exception_handler,
             )
         )
     return 0 if remaining < required else None
 
 
 def handler_name_allowed(context: Context) -> bool:
-    cost = profile.named_exception_handler
-    return context.blocks.fits(BlockCost(cost.blocks - 1, cost.handlers - 1))
-
-
-# GET_ANEXT and its implicit await need two handlers simultaneously.
-# Both are popped before the next clause. Only the static block persists.
-_ASYNC_HANDLERS = BlockCost(handlers=2)
-_ASYNC_STEP = profile.async_comprehension.plus(_ASYNC_HANDLERS)
+    return context.blocks.fits(profile.named_exception_handler - 1)
 
 
 def async_loop(context: Context) -> bool:
     return _reserve_cleanup(
         context.blocks, {context.blocks: profile.async_comprehension}, apply=True
-    ) and context.blocks.require(_ASYNC_HANDLERS)
+    )
 
 
 def async_allowed(context: Context) -> bool:
-    return context.can_await and context.blocks.fits(_ASYNC_STEP)
+    return context.can_await and context.blocks.fits(profile.async_comprehension)

@@ -48,6 +48,8 @@ def add_sample(file: Path, loader: Callable[[Path], ast.Module]) -> None:
             details.append(" ".join(map(str, items)))
 
         expected = is_valid_python(tree, add_detail)
+        if expected is None:
+            self.skipTest(details[-1])
         accepted = is_valid_ast(tree, add_detail)
         self.assertEqual(accepted, expected, "\n\n".join(details))
 

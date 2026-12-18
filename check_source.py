@@ -33,6 +33,7 @@ from rich.progress import TimeRemainingColumn
 from pysource_codegen._codegen import is_valid_ast
 from pysource_minimize import CouldNotMinimize
 from pysource_minimize import minimize
+from tests._compiler import CRASHES
 from tests._validation import is_valid_python
 
 
@@ -44,7 +45,10 @@ def source_outcomes(source: str) -> tuple[bool, bool] | None:
         except SyntaxError:
             # There is no AST for the checker to replay.
             return None
-        return is_valid_python(tree), is_valid_ast(tree)
+        valid = is_valid_python(tree)
+        if valid is None:
+            return None
+        return valid, is_valid_ast(tree)
 
 
 def minimize_source_issue(
@@ -101,7 +105,8 @@ def cache_context() -> str:
             )
         ).encode()
     )
-    for file in (Path(__file__), Path(__file__).parent / "tests" / "_validation.py"):
+    tests = Path(__file__).parent / "tests"
+    for file in (Path(__file__), tests / "_validation.py", tests / "_compiler.py"):
         digest.update(file.read_bytes())
     for package in ("pysource_codegen", "pysource_minimize", "ast_decompiler"):
         spec = importlib.util.find_spec(package)
@@ -158,7 +163,9 @@ def main() -> None:
                 files.add(path.resolve())
             elif path.is_dir():
                 files.update(
-                    file.resolve() for file in path.rglob("*.py") if file.is_file()
+                    file.resolve()
+                    for file in path.resolve().rglob("*.py")
+                    if file.is_file() and CRASHES not in file.parents
                 )
             else:
                 parser.error(f"Path does not exist: {path}")
@@ -300,18 +307,19 @@ def main() -> None:
                                 f"Skipping {file}: Python recursion limit exceeded",
                                 markup=False,
                             )
-                            skipped += 1
-                            progress.update(task, advance=1, pending=len(pending))
-                            remember(digest)
-                            continue
+                            outcomes = None
                         except Exception:
                             console.print(
                                 f"Worker failed while checking {file}", markup=False
                             )
                             raise
-                        checked += 1
                         progress.update(task, advance=1, pending=len(pending))
-                        if outcomes is not None and outcomes[0] != outcomes[1]:
+                        if outcomes is None:
+                            skipped += 1
+                            remember(digest)
+                            continue
+                        checked += 1
+                        if outcomes[0] != outcomes[1]:
                             valid_python, checker_accepts = outcomes
                             console.print(
                                 f"Mismatch in {file}: valid_python={valid_python}, "

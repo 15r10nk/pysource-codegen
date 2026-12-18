@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import random
-import sys
 from dataclasses import dataclass
 from dataclasses import field
 from enum import auto
@@ -66,8 +65,6 @@ class DeferredScope:
     annotated_names: set[str] = field(default_factory=set)
     # Each deferred target belongs to one top-level statement of this body.
     walrus_targets: dict[ast.Name, ast.AST] = field(default_factory=dict)
-    if sys.version_info >= (3, 14):
-        annotation_text: list[ast.Interpolation] = field(default_factory=list)
     visible: frozenset[str] = frozenset()
     private_prefix: str = ""
 

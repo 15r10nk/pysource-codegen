@@ -1276,12 +1276,6 @@ class StdGenerator(AstGenerator):
                 if parent.target.id == "__debug__":
                     raise Invalid("Cannot annotate __debug__")
                 context.scope.annotated_names.add(context.scope.mangle(parent.target.id))
-            if py314plus and context.scope_kind != "function":
-                self._defer_annotation_text(context, parent.annotation)
-        elif value is not None and (
-            attr == "returns" or child.position == ("arg", "annotation")
-        ):
-            self._defer_annotation_text(context, value)
         elif attr == "type_params" and py313plus and value.default_value is not None:
             context.type_parameters.default_seen = True
         elif attr == "level" and isinstance(parent, ast.ImportFrom):
@@ -1331,17 +1325,6 @@ class StdGenerator(AstGenerator):
 
     def _choose_declaration_names(self, names: Sequence[str]) -> list[str]:
         return self.rand.sample(names, self.rand.randint(1, min(len(names), 6)))
-
-    def _defer_annotation_text(self, context: Context, annotation: ast.expr) -> None:
-        # CPython stringifies postponed annotations with its C unparser.
-        # In 3.14 and 3.15 it expects a string even when str=None is legal
-        # elsewhere. Local and non-simple assignments are never stringified.
-        if sys.version_info >= (3, 14) and context.future_annotations:
-            for node in ast.walk(annotation):
-                if isinstance(node, ast.Interpolation) and node.str is None:
-                    if self.replaying:
-                        raise Invalid("Postponed annotation needs interpolation text")
-                    context.scope.annotation_text.append(node)
 
     def _choose_walrus_name(self, allowed: Callable[[str], bool]) -> str:
         # Keep the ordinary identifier pool when possible, extending it when
@@ -1409,11 +1392,6 @@ class StdGenerator(AstGenerator):
             resolve_walrus_targets(
                 inherited, self._choose_walrus_name, replaying=self.replaying
             )
-        if sys.version_info >= (3, 14):
-            # ast.walk recorded parents before children. Finish inner
-            # templates first so outer text includes their final spelling.
-            for interpolation in reversed(inherited.annotation_text):
-                interpolation.str = f"({unparse(interpolation.value)})"
 
         # Only functions contribute local names to their nested bodies.
         if inherited.has_declarations or (

@@ -122,7 +122,7 @@ def probe_valid_source(seed: int) -> str | None:
 
 
 def minimize_valid_source(seed: int, code: str) -> str:
-    code = minimize(code, source_bug_found)
+    code = minimize(code, source_bug_found, compilable=False)
     print()
     print("minimized:")
     print(code)
@@ -167,7 +167,6 @@ if __name__ == "__main__":
         print(file)
         try:
             code = file.read_text("utf-8")
-            compile(code, str(file), "exec")
         except Exception:
             print("skip")
             continue

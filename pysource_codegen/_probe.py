@@ -2,26 +2,19 @@
 
 import sys
 from collections.abc import Iterator
-from itertools import count
 
 
-def statements(
-    template: str, body: str = "pass", *, loops: bool = False
-) -> Iterator[str]:
+def statements(template: str, body: str = "pass") -> Iterator[str]:
+    # Each for-loop consumes one static block without also pushing an
+    # exception handler. This isolates the limit that raises SyntaxError.
     statement = body
-    for depth in count(1):
-        if loops:
-            statement = "for item in iterable:\n    " + statement.replace("\n", "\n    ")
-        else:
-            managers = ", ".join(["manager"] * depth)
-            statement = f"with {managers}:\n    " + body.replace("\n", "\n    ")
+    while True:
+        statement = "for item in iterable:\n    " + statement.replace("\n", "\n    ")
         yield template.format(statement=statement.replace("\n", "\n    "))
 
 
-def measure(previous: dict[str, int]) -> None:
+def measure() -> None:
     def probe(name: str, sources: Iterator[str]) -> int:
-        if name in previous:
-            return previous[name]
         reached = 0
         for depth, source in enumerate(sources, 1):
             try:
@@ -33,16 +26,14 @@ def measure(previous: dict[str, int]) -> None:
                 ):
                     raise
                 break
-            print(name, depth, flush=True)
             reached = depth
         if not reached:
             raise RuntimeError(f"No valid depth for {name}")
+        print(name, reached)
         return reached
 
     def cost(name: str, template: str, body: str = "pass") -> None:
         probe(name, statements(template, body))
-        if (3, 12) <= sys.version_info[:3] < (3, 12, 4):
-            probe(name + "_loops", statements(template, body, loops=True))
 
     limit = probe("limit", statements("{statement}"))
     cost("generator", "def function():\n    {statement}\n    yield\n")
@@ -53,7 +44,7 @@ def measure(previous: dict[str, int]) -> None:
     cost("class", "class Class:\n    {statement}", "[global_name for [] in iterable]")
     if sys.version_info >= (3, 12):
         nested = "[[item for item in iterable] for [] in iterable]"
-        probe("nested", statements("{statement}", nested))
+        cost("nested", "{statement}", nested)
     probe(
         "async",
         (
@@ -71,4 +62,4 @@ if __name__ == "__main__":
     except ImportError:
         pass
 
-    measure({name: int(depth) for name, depth in map(str.split, sys.stdin)})
+    measure()

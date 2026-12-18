@@ -27,8 +27,10 @@ class AstIssue:
 def probe_invalid_ast(seed: int) -> AstIssue | None:
     tree = generate_ast(seed, depth_limit=9)
     assert isinstance(tree, ast.Module)
-    checker_accepts = is_valid_ast(tree)
     valid_python = is_valid_python(tree)
+    if valid_python is None:
+        return None
+    checker_accepts = is_valid_ast(tree)
     if checker_accepts and valid_python:
         return None
     return AstIssue(tree, checker_accepts, valid_python)

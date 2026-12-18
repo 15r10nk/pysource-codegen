@@ -1,55 +1,14 @@
+from __future__ import annotations
+
 import ast
 import sys
 import warnings
-import pickle
-import subprocess
 from typing import Callable, TypeVar
 
-from pysource_codegen._limits import compiler_profile
 from pysource_codegen._utils import equal_ast
 from pysource_codegen._utils import unparse
 
-
-def _compile_python(
-    source: str, tree: ast.Module, add_detail: Callable[..., None]
-) -> bool:
-    if (3, 12) <= sys.version_info[:3] < (3, 12, 4) or (
-        compiler_profile.limit.handlers < sys.maxsize
-        and any(isinstance(node, ast.comprehension) for node in ast.walk(tree))
-    ):
-        # Those compilers can crash on overflowing inlined comprehensions.
-        # A compiler crash fails the oracle just as a compilation exception does.
-        program = """
-import ast, pickle, sys
-try:
-    import resource
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-except ImportError:
-    pass
-source, tree = pickle.load(sys.stdin.buffer)
-compile(source, '<source>', 'exec', dont_inherit=True)
-compile(ast.fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)
-"""
-        # Pickle hits the same implicit keyword.arg bug as deepcopy.
-        if sys.version_info[:3] == (3, 15, 0):
-            tree = _copy_tree(tree)
-        result = subprocess.run(
-            [sys.executable, "-IS", "-c", program],
-            input=pickle.dumps((source, tree)),
-            capture_output=True,
-            timeout=10,
-        )
-        if result.returncode:
-            add_detail(
-                "Compiler subprocess failed:",
-                result.returncode,
-                result.stderr.decode(errors="replace"),
-            )
-            return False
-    else:
-        compile(source, "<source>", "exec", dont_inherit=True)
-        compile(ast.fix_missing_locations(tree), "<ast>", "exec", dont_inherit=True)
-    return True
+from ._compiler import _compile_python
 
 
 _Node = TypeVar("_Node", bound=ast.AST)
@@ -121,7 +80,7 @@ def _roundtrips(
     return equal_ast(ast.parse(unparse(normalized)), normalized, add_detail)
 
 
-def _valid_nodes(tree: ast.Module, add_detail: Callable[..., None]) -> bool:
+def _valid_nodes(tree: ast.Module, add_detail: Callable[..., None]) -> bool | None:
     pending: list[ast.AST] = [tree]
     while pending:
         node = pending.pop()
@@ -145,7 +104,10 @@ def _valid_nodes(tree: ast.Module, add_detail: Callable[..., None]) -> bool:
                 ],
                 type_ignores=[],
             )
-            if not is_valid_python(annotation, add_detail):
+            valid = is_valid_python(annotation, add_detail)
+            if valid is None:
+                return None
+            if not valid:
                 add_detail("cannot compile annotation", node.annotation)
                 return False
         for child in ast.iter_child_nodes(node):
@@ -160,11 +122,11 @@ def _valid_nodes(tree: ast.Module, add_detail: Callable[..., None]) -> bool:
 def is_valid_python(
     tree: ast.Module,
     add_detail: Callable[..., None] = lambda *items: None,
-) -> bool:
+) -> bool | None:
     """Compile AST and source, and require a normalized AST round-trip.
 
     This predicate is shared by both sample kinds and both fuzzing paths.
-    Generated Python code is never executed.
+    None means a compiler crash was saved and the sample must be skipped.
     """
     try:
         with warnings.catch_warnings():
@@ -172,11 +134,13 @@ def is_valid_python(
             # Parse before compiling raw ASTs: malformed trees can crash older
             # CPython compilers instead of raising a Python exception.
             source = unparse(tree)
-            return (
-                _roundtrips(tree, source, add_detail)
-                and _valid_nodes(tree, add_detail)
-                and _compile_python(source, tree, add_detail)
-            )
+            if not _roundtrips(tree, source, add_detail):
+                return False
     except Exception as error:
         add_detail(type(error).__name__ + ":", error)
         return False
+
+    valid = _valid_nodes(tree, add_detail)
+    if not valid:
+        return valid
+    return _compile_python(source, tree, add_detail)

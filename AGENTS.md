@@ -36,6 +36,7 @@ pysource_codegen/         # Main package
 tests/
   test_samples.py        # One sample runner for source and AST fixtures
   _validation.py         # Shared compilation and normalized AST round-trip predicate
+  _compiler.py           # Isolated compiler worker and crash recording
   find_invalid_ast.py    # Search/minimize generated AST failures
   find_valid_source.py   # Search/minimize valid source rejected by the checker
   valid_source_samples/  # Source fixtures; validity is determined per Python version
@@ -273,16 +274,24 @@ All regression tests use standalone source or AST samples. Do not add fixed-seed
 mock-based, or implementation-specific regression tests. Preserve edge cases as
 samples instead.
 
-`TestSamples` loads both directories and always compares
-`is_valid_ast(tree) == is_valid_python(tree)`. Directory names describe the
-sample's origin, not its expected validity: the same sample may be valid on one
-Python version and invalid on another.
+`TestSamples` loads both directories and compares
+`is_valid_ast(tree) == is_valid_python(tree)` when Python gives a verdict.
+Directory names describe the sample's origin. The same sample may be valid
+on one Python version and invalid on another.
 
 `is_valid_python` requires the original AST and its generated source to compile,
 and a normalized `unparse`/`parse` round-trip to preserve the AST. Only type ignores
 and template text are normalized. String and bytes values must match exactly.
 Represented Python programs are never executed. AST fixtures are evaluated only
 to construct their trees.
+
+Each test or search process reuses an isolated compiler worker. A compiler
+`SystemError`, assertion failure or fatal signal gives no validity verdict
+(`None`). Skip the sample in tests and ignore it during search and minimization.
+Keep ordinary syntax errors and static block limits in the validity rules.
+Compiler crashes are saved under `crashes/<python_version>/<sha256>.py`.
+Source failures store the source for compilation only. AST failures store a
+script that reconstructs and compiles the original tree.
 
 Source syntax and AST node classes unavailable on a Python version are reported
 as explicit skips because there is no tree to replay. Missing required AST fields
