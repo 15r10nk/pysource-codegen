@@ -121,6 +121,8 @@ class ComprehensionState:
 
 def _cleanup(name: str, context: Context, *, apply: bool) -> bool:
     if name not in ("Name", "NamedExpr"):
+        if context.function is None:
+            return True
         root = context.blocks.root
         return _reserve_cleanup(root, {root: root.generator_cost}, apply=apply)
 
@@ -142,7 +144,7 @@ def _cleanup(name: str, context: Context, *, apply: bool) -> bool:
 
 def binding_cleanup(context: Context, *, binding: bool = True, apply: bool) -> bool:
     plan = context.comprehension
-    if plan is None or not plan.inline:
+    if plan is None or not plan.inline or context.in_omitted_annotation:
         return True
 
     costs = {}
@@ -320,11 +322,13 @@ def handler_name_allowed(context: Context) -> bool:
     return context.blocks.fits(profile.named_exception_handler - 1)
 
 
-def async_loop(context: Context) -> bool:
+def async_loop(context: Context, *, apply: bool) -> bool:
+    if context.in_omitted_annotation:
+        # A local annotation can make its function a coroutine even though
+        # the compiler emits neither the loop nor its binding cleanup.
+        return _cleanup("Await", context, apply=apply)
+    if not apply:
+        return context.blocks.fits(profile.async_comprehension)
     return _reserve_cleanup(
         context.blocks, {context.blocks: profile.async_comprehension}, apply=True
     )
-
-
-def async_allowed(context: Context) -> bool:
-    return context.can_await and context.blocks.fits(profile.async_comprehension)

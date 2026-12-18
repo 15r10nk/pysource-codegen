@@ -581,8 +581,10 @@ class StdGenerator(AstGenerator):
             assert isinstance(child.parent.node, ast.AnnAssign)
             return _flag if isinstance(child.parent.node.target, ast.Name) else _zero
         if position == ("comprehension", "is_async"):
-            if _blocks.async_allowed(context) and self._suspension_allowed(
-                "Await", context
+            if (
+                context.can_await
+                and _blocks.async_loop(context, apply=False)
+                and self._suspension_allowed("Await", context)
             ):
                 return _flag
             return _zero
@@ -1318,7 +1320,7 @@ class StdGenerator(AstGenerator):
             context.future_annotations = True
         elif attr == "is_async" and value and isinstance(parent, ast.comprehension):
             self._record_await(child_context)
-            if not _blocks.async_loop(context):
+            if not _blocks.async_loop(context, apply=True):
                 raise Invalid("Compiler block limit exceeded")
         elif attr == "keys" and kind == "MatchMapping":
             self._record_mapping_key(context, value)
