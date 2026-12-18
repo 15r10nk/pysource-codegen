@@ -1470,6 +1470,9 @@ class StdGenerator(AstGenerator):
             separate_annotations=_separate_annotation_scope(context),
             choose_names=self._choose_declaration_names,
         )
+        if isinstance(owner, ast.ClassDef) and type_params:
+            # CPython binds this attribute before visiting the class body.
+            declarations.name_assigned("__type_params__")
         tree = declarations.visit(tree)
         if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
             inherited.visible = (
