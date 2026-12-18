@@ -194,10 +194,9 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             self.name_assigned(handler.name)
         return self.generic_visit(handler)
 
-    if sys.version_info < (3, 13):
+    if _syntax.else_before_handlers:
 
         def visit_Try(self, node: ast.AST) -> ast.AST:
-            # CPython visited else before handlers until 3.13 (gh-111123).
             for attr in ("body", "orelse", "handlers", "finalbody"):
                 statements = getattr(node, attr)
                 for index, statement in enumerate(statements):

@@ -26,6 +26,8 @@ if accepts("class C:\n    from mod import *"):
     star_import_scopes.add("class")
 relative_future_import = accepts("from .__future__ import annotations")
 import_before_global = accepts("import x\nglobal x")
+# CPython visited else before handlers until 3.13 (gh-111123).
+else_before_handlers = accepts("try: pass\nexcept E as x: pass\nelse: global x")
 
 # Some compilers compare a walrus target's original spelling with the
 # already mangled loop target. Later loop targets always use symbols.
