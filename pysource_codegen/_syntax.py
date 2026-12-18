@@ -31,3 +31,12 @@ mangle_walrus = not accepts("class C:\n    def f():\n        [(__x := 0) for _C_
 # Some compilers validate an async function's local annotations even though
 # the bytecode omits them.
 async_local_yield_from = accepts("async def f():\n    x: (yield from y)")
+
+_future = "from __future__ import annotations\n"
+separate_annotations = accepts(_future + "def f():\n    x: name\n    global name")
+postponed_await = accepts(_future + "x: (await f())")
+postponed_yield_from = accepts(_future + "x: (yield from it)")
+postponed_comprehension_yield = accepts(_future + "x: [(yield x) for x in it]")
+# PyPy 3.10+ applies the restrictions throughout the annotation, even
+# inside nested lambda and comprehension scopes.
+nested_annotation_checks = not accepts(_future + "x: (lambda: (yield 0))")

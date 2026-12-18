@@ -143,8 +143,8 @@ def _minimum_import_level(node: ast.ImportFrom) -> int:
 
 
 def _separate_annotation_scope(context: Context) -> bool:
-    # On 3.9 even postponed annotations count as reads in the enclosing scope.
-    return py314plus or (py310plus and context.future_annotations)
+    # CPython 3.9 still counts names in postponed annotations as reads.
+    return py314plus or (context.future_annotations and _syntax.separate_annotations)
 
 
 def _is_generic_annotation(node: NodeRef, position: tuple[str, str]) -> bool:
@@ -769,6 +769,8 @@ class StdGenerator(AstGenerator):
     ) -> None:
         if not context.can_await:
             raise Invalid
+        if context.in_restricted_annotation and not _syntax.postponed_await:
+            raise Invalid
         if not self._suspension_allowed("Await", context):
             raise Invalid("Async generators cannot return a value")
 
@@ -930,8 +932,14 @@ class StdGenerator(AstGenerator):
     def _check_yield(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
-        # Python 3.9 allows yield in postponed annotations even at module
-        # and class scope. Comprehension restrictions still apply.
+        # Some compilers omit the entire postponed annotation, even when
+        # the expression would be invalid inside a comprehension.
+        if (
+            _syntax.postponed_comprehension_yield
+            and context.future_annotations
+            and context.in_unevaluated_annotation
+        ):
+            return
         if context.scope_kind != "function" and not context.in_unevaluated_annotation:
             raise Invalid
         if context.comprehension is not None:
@@ -952,6 +960,8 @@ class StdGenerator(AstGenerator):
     def _check_yield_from(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
+        if context.in_restricted_annotation and _syntax.postponed_yield_from:
+            return
         if context.can_await and not context.in_unevaluated_annotation:
             raise Invalid
         if (
@@ -1044,7 +1054,8 @@ class StdGenerator(AstGenerator):
         ctx.in_loop = False
         ctx.in_comprehension_target = False
         ctx.in_type_scope = False
-        ctx.in_restricted_annotation = False
+        if not _syntax.nested_annotation_checks:
+            ctx.in_restricted_annotation = False
         if ctx.scope_kind == "function":
             ctx.in_trystar_handler = False
         if kind != "Lambda":
@@ -1065,7 +1076,8 @@ class StdGenerator(AstGenerator):
             if plan.enclosing is not None:
                 ctx.can_await = self.replaying or plan.enclosing.is_async
         ctx.in_comprehension_target = False
-        ctx.in_restricted_annotation = False
+        if not _syntax.nested_annotation_checks:
+            ctx.in_restricted_annotation = False
 
     def _comprehension_context(self, ctx: Context, kind: str, attr: str) -> None:
         if attr != "generators":
@@ -1095,24 +1107,23 @@ class StdGenerator(AstGenerator):
             ctx.in_type_scope = True
             ctx.can_await = False
         if position in _annotation_fields:
-            ctx.in_restricted_annotation = _separate_annotation_scope(ctx)
-            if ctx.in_restricted_annotation:
-                # Before 3.10 an annotation could still suspend its function.
+            ctx.in_restricted_annotation = py314plus or (py310plus and ctx.future_annotations)
+            if _separate_annotation_scope(ctx):
                 ctx.function = None
             if py314plus:
                 ctx.can_await = False
             elif ctx.future_annotations:
-                # On 3.9 only simple names get postponed annotations at
+                # On CPython 3.9 only simple names get postponed annotations at
                 # module and class scope, even with the future directive.
                 if (
-                    not py310plus
+                    not _syntax.separate_annotations
                     and isinstance(node.node, ast.AnnAssign)
                     and not node.node.simple
                     and ctx.scope_kind != "function"
                 ):
                     return
                 ctx.in_unevaluated_annotation = True
-                ctx.can_await = not py310plus
+                ctx.can_await = _syntax.postponed_await
             elif (
                 position == ("AnnAssign", "annotation")
                 and ctx.scope_kind == "function"
