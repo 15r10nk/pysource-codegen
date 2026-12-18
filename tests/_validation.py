@@ -5,7 +5,7 @@ import sys
 import warnings
 from typing import Callable
 
-from pysource_codegen._utils import copy_interpolation_text, equal_ast
+from pysource_codegen._utils import equal_ast
 from pysource_codegen._utils import unparse
 
 from ._compiler import _compile_python, parse_source, ParserCrash
@@ -39,8 +39,8 @@ def _roundtrips(
     if tree.type_ignores:
         # The parser drops type ignores unless type_comments=True.
         tree = ast.Module(body=tree.body, type_ignores=[])
-    interpolations = copy_interpolation_text(parsed, tree)
-    if not equal_ast(parsed, tree, add_detail):
+    interpolations: list[ast.AST] = []
+    if not equal_ast(parsed, tree, add_detail, interpolations=interpolations):
         return False
     if not interpolations:
         return True

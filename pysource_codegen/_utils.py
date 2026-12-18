@@ -14,7 +14,6 @@ __all__ = [
     "ast_literal",
     "arguments",
     "equal_ast",
-    "copy_interpolation_text",
     "interpolation_text_matches",
     "unparse",
 ]
@@ -41,20 +40,7 @@ def interpolation_text_matches(node: ast.AST) -> bool:
         or not isinstance(template.values[0], ast.Interpolation)
     ):
         return False
-    parsed = template.values[0]
-    copy_interpolation_text(parsed, node)
-    return equal_ast(parsed, node)
-
-
-def copy_interpolation_text(parsed: ast.AST, original: ast.AST) -> list[ast.AST]:
-    """Align spelling only, leaving expression structure for equal_ast to check."""
-    fields: list[ast.AST] = []
-    if sys.version_info >= (3, 14):
-        for actual, expected in zip(ast.walk(parsed), ast.walk(original)):
-            if isinstance(actual, ast.Interpolation) and isinstance(expected, ast.Interpolation):
-                actual.str = expected.str
-                fields.append(actual)
-    return fields
+    return equal_ast(template.values[0], node, interpolations=[])
 
 
 def ast_dump(node: object) -> str:
@@ -129,20 +115,41 @@ def equal_ast(
     rhs: Value,
     print: Callable[..., None] = lambda *args: None,
     t: str = "root",
+    *,
+    interpolations: list[ast.AST] | None = None,
 ) -> bool:
-    difference = _ast_difference(lhs, rhs)
+    """Compare strictly unless collecting parsed interpolations for normalization.
+
+    In that case compare each expression, conversion and format spec, ignoring
+    only the parser's spelling of the expression.
+    """
+    difference = _ast_difference(lhs, rhs, interpolations)
     if difference is None:
         return True
     print(t + difference)
     return False
 
 
-def _ast_difference(lhs: Value, rhs: Value) -> str | None:
+def _ast_difference(
+    lhs: Value, rhs: Value, interpolations: list[ast.AST] | None
+) -> str | None:
     """Build the path on the way back from the first mismatch."""
     if type(lhs) is type(rhs):
         if isinstance(lhs, ast.AST):
-            for field in lhs._fields:
-                diff = _ast_difference(getattr(lhs, field), getattr(rhs, field))
+            fields = lhs._fields
+            if (
+                interpolations is not None
+                and sys.version_info >= (3, 14)
+                and isinstance(lhs, ast.Interpolation)
+                and hasattr(rhs, "str")
+            ):
+                # Collect parents first so normalization can visit children first.
+                interpolations.append(lhs)
+                fields = tuple(name for name in fields if name != "str")
+            for field in fields:
+                diff = _ast_difference(
+                    getattr(lhs, field), getattr(rhs, field), interpolations
+                )
                 if diff is not None:
                     return f".{field}{diff}"
             return None
@@ -150,7 +157,7 @@ def _ast_difference(lhs: Value, rhs: Value) -> str | None:
             assert isinstance(rhs, list)
             if len(lhs) == len(rhs):
                 for i, (left, right) in enumerate(zip(lhs, rhs)):
-                    diff = _ast_difference(left, right)
+                    diff = _ast_difference(left, right, interpolations)
                     if diff is not None:
                         return f"[{i}]{diff}"
                 return None
