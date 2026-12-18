@@ -17,3 +17,9 @@ delete_debug = accepts("del __debug__")
 delete_debug_attribute = accepts("del obj.__debug__")
 augment_debug_attribute = accepts("obj.__debug__ += 1")
 debug_pattern_keyword = accepts("match x:\n    case C(__debug__=y): pass")
+
+star_import_scopes = {"module"}
+if accepts("class C:\n    from mod import *"):
+    star_import_scopes.add("class")
+relative_future_import = accepts("from .__future__ import annotations")
+import_before_global = accepts("import x\nglobal x")

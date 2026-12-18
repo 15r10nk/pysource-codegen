@@ -100,7 +100,7 @@ def _star_import_allowed(alias: NodeRef, context: Context) -> bool:
     owner = alias.parent
     assert isinstance(alias.node, ast.alias)
     return (
-        context.scope_kind == "module"
+        context.scope_kind in _syntax.star_import_scopes
         and owner is not None
         and isinstance(owner.node, ast.ImportFrom)
         and owner.lengths["names"] == 1
@@ -1190,7 +1190,7 @@ class StdGenerator(AstGenerator):
         parent = node.node
         if attr == "name" and isinstance(parent, ast.alias):
             if value == "*" and not _star_import_allowed(node, context):
-                raise Invalid("Expected a single unaliased star in a module-level from import")
+                raise Invalid("Star import not allowed in this position")
             if parent.asname is None and self.use(value.partition(".")[0] == "__debug__"):
                 raise Invalid("Import binds __debug__ without an alias")
             return
@@ -1283,7 +1283,8 @@ class StdGenerator(AstGenerator):
                 raise Invalid("Invalid relative import level")
             if self.use(
                 _is_future_import(parent) and (
-                    not _future_import_position(node)
+                    (parent.level != 0 and not _syntax.relative_future_import)
+                    or not _future_import_position(node)
                     or any(a.name not in __future__.all_feature_names for a in parent.names)
                 )
             ):

@@ -4,6 +4,7 @@ import ast
 import sys
 from collections.abc import Callable, Sequence
 
+from . import _syntax
 from ._generator import DeferredScope, Invalid
 from ._scopes import CompilerOrderVisitor, defaults, visit_walrus_bindings
 from ._utils import arguments
@@ -90,10 +91,13 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
     def visit_Import(self, node: ast.Import | ast.ImportFrom) -> ast.stmt:
         for alias in node.names:
             if alias.name != "*":
-                # DEF_IMPORT provides a binding for nested functions, but does
-                # not count as a prior use or assignment for global/nonlocal.
+                # CPython distinguishes imports from assignments when checking
+                # later global/nonlocal declarations. PyPy counts both.
                 name = alias.asname or alias.name.split(".", 1)[0]
-                self.locals.add(self.scope.mangle(name))
+                if _syntax.import_before_global:
+                    self.locals.add(self.scope.mangle(name))
+                else:
+                    self.name_assigned(name)
         return node
 
     visit_ImportFrom = visit_Import
