@@ -50,17 +50,13 @@ def _roundtrips(
     return equal_ast(ast.parse(unparse(parsed)), parsed, add_detail)
 
 
-def _valid_nodes(tree: ast.Module, add_detail: Callable[..., None]) -> bool | None:
+def _valid_annotations(tree: ast.Module, add_detail: Callable[..., None]) -> bool | None:
+    if sys.version_info < (3, 14):
+        return True
     pending: list[ast.AST] = [tree]
     while pending:
         node = pending.pop()
-        if isinstance(node, ast.BoolOp) and len(node.values) < 2:
-            return False
-        if (
-            sys.version_info >= (3, 14)
-            and isinstance(node, ast.AnnAssign)
-            and not node.simple
-        ):
+        if isinstance(node, ast.AnnAssign) and not node.simple:
             # CPython can omit validation of an unevaluated annotation.
             # Check the same annotation in an evaluated position too.
             annotation = ast.Module(
@@ -81,11 +77,8 @@ def _valid_nodes(tree: ast.Module, add_detail: Callable[..., None]) -> bool | No
                 add_detail("cannot compile annotation", node.annotation)
                 return False
         for child in ast.iter_child_nodes(node):
-            if isinstance(child, ast.FormattedValue) and not isinstance(
-                node, ast.JoinedStr
-            ):
-                return False
-            pending.append(child)
+            if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
+                pending.append(child)
     return True
 
 
@@ -113,7 +106,9 @@ def is_valid_python(
         add_detail(type(error).__name__ + ":", error)
         return False
 
-    valid = _valid_nodes(tree, add_detail)
+    # The parser round-trip already guarantees structural constraints such
+    # as BoolOp arity and the placement of FormattedValue inside JoinedStr.
+    valid = _valid_annotations(tree, add_detail)
     if not valid:
         return valid
     return _compile_python(source, tree, add_detail)
