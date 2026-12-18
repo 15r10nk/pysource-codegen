@@ -182,7 +182,7 @@ class PatternValues:
 
     kind: PatternKind
     excluded: Container[object] = ()
-    offset: int | float | complex = 0
+    offset: int | float = 0
     sign: int = 1
 
     def generate(self, rand: Random) -> str | int | float | complex | bytes | bool | None:

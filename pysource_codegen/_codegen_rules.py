@@ -282,7 +282,7 @@ def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
     position = node.position
     kind: PatternKind
     key = node
-    offset: int | float | complex = 0
+    offset: int | float = 0
     sign = 1
     if position == ("UnaryOp", "operand"):
         assert node.parent is not None
@@ -302,11 +302,13 @@ def _pattern_values(node: NodeRef, context: Context) -> PatternValues:
         assert isinstance(key.node, ast.BinOp)
         # A source probe can bypass the real-literal rule on the left.
         try:
-            offset = ast.literal_eval(key.node.left)
-        except (ValueError, TypeError) as error:
-            raise Invalid("Expected a real literal in a complex pattern") from error
-        if type(offset) not in (int, float):
-            raise Invalid("Expected a real literal in a complex pattern")
+            real = ast.literal_eval(key.node.left)
+            if type(real) not in (int, float):
+                raise Invalid("Expected a real literal in a complex pattern")
+            # Folding a complex literal converts the real part to a double.
+            offset = float(real)
+        except (ValueError, TypeError, OverflowError) as error:
+            raise Invalid("Invalid real part in a complex pattern") from error
         if isinstance(key.node.op, ast.Sub):
             sign = -sign
     # The key is registered only after its value has been chosen and checked.
