@@ -137,6 +137,8 @@ class Context:
     in_type_scope: bool = False
     # Before 3.14 local and postponed annotations are never evaluated.
     in_unevaluated_annotation: bool = False
+    # Starred unpacking is checked during bytecode generation only.
+    skip_unpacking_checks: bool = False
     # Lazy or postponed annotation expressions forbid direct yield and :=.
     in_restricted_annotation: bool = False
     # Postponed annotations from a preceding future import.

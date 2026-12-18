@@ -877,6 +877,12 @@ class StdGenerator(AstGenerator):
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         p_info = node.position
+        if (
+            context.skip_unpacking_checks
+            and context.expr_context is ast.Store
+            and p_info != ("Starred", "value")
+        ):
+            return
         # py311+: *args can have a TypeVarTuple annotation: def f(*x: *Ts)
         if (
             py311plus
@@ -1114,8 +1120,14 @@ class StdGenerator(AstGenerator):
             ctx.in_restricted_annotation = py314plus or (py310plus and ctx.future_annotations)
             if _separate_annotation_scope(ctx):
                 ctx.function = None
+            local = position == ("AnnAssign", "annotation") and ctx.scope_kind == "function"
             if py314plus:
                 ctx.can_await = False
+                # Non-simple annotations are also validated in an evaluated
+                # position by the sample runner.
+                ctx.skip_unpacking_checks = (local or ctx.future_annotations) and (
+                    not isinstance(node.node, ast.AnnAssign) or bool(node.node.simple)
+                )
             elif ctx.future_annotations:
                 # On CPython 3.9 only simple names get postponed annotations at
                 # module and class scope, even with the future directive.
@@ -1128,12 +1140,11 @@ class StdGenerator(AstGenerator):
                     return
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = _syntax.postponed_await
-            elif (
-                position == ("AnnAssign", "annotation")
-                and ctx.scope_kind == "function"
-            ):
+            elif local:
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = True
+            if not py314plus:
+                ctx.skip_unpacking_checks = ctx.in_unevaluated_annotation
 
         if type_scope or (py314plus and position in _annotation_fields):
             ctx.function = None
