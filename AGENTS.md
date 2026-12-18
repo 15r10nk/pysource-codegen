@@ -27,7 +27,6 @@ pysource_codegen/         # Main package
   _values.py              # Values protocol and context-free StringValues domains
   _scopes.py              # Shared compiler-order traversal, annotation boundaries and walrus state
   _declarations.py        # Global/nonlocal resolution at lexical scope completion
-  _syntax.py              # Compiler probes for interpreter-specific syntax rules
   _limits.py              # F-string nesting limits and compiler block costs
   _probe.py               # Isolated block measurements and nesting search
   _utils.py               # Helpers: ast_dump, unparse, equal_ast, walk_*, arguments …
@@ -281,6 +280,10 @@ samples instead.
 
 `TestSamples` loads both directories and compares
 `is_valid_ast(tree) == is_valid_python(tree)` when Python gives a verdict.
+CPython defines the reference for each Python version. On PyPy, use the
+verified CPython verdicts in `tests/_pypy.py` for known sample differences.
+Check new differences against matching CPython before recording them.
+Keep interpreter bugs out of the generation rules.
 Directory names describe the sample's origin. The same sample may be valid
 on one Python version and invalid on another.
 

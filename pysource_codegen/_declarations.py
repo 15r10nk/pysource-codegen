@@ -4,7 +4,6 @@ import ast
 import sys
 from collections.abc import Callable, Sequence
 
-from . import _syntax
 from ._generator import DeferredScope, Invalid
 from ._scopes import CompilerOrderVisitor, defaults, visit_walrus_bindings
 from ._utils import arguments
@@ -91,13 +90,10 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
     def visit_Import(self, node: ast.Import | ast.ImportFrom) -> ast.stmt:
         for alias in node.names:
             if alias.name != "*":
-                # CPython distinguishes imports from assignments when checking
-                # later global/nonlocal declarations. PyPy counts both.
+                # DEF_IMPORT provides a binding for nested functions, but does
+                # not count as a prior use or assignment for global/nonlocal.
                 name = alias.asname or alias.name.split(".", 1)[0]
-                if _syntax.import_before_global:
-                    self.locals.add(self.scope.mangle(name))
-                else:
-                    self.name_assigned(name)
+                self.locals.add(self.scope.mangle(name))
         return node
 
     visit_ImportFrom = visit_Import
@@ -194,9 +190,10 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             self.name_assigned(handler.name)
         return self.generic_visit(handler)
 
-    if _syntax.else_before_handlers:
+    if sys.version_info < (3, 13):
 
         def visit_Try(self, node: ast.AST) -> ast.AST:
+            # CPython visited else before handlers until 3.13 (gh-111123).
             for attr in ("body", "orelse", "handlers", "finalbody"):
                 statements = getattr(node, attr)
                 for index, statement in enumerate(statements):

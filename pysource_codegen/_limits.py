@@ -69,9 +69,15 @@ class CompilerProfile:
 
 
 def _compiler_profile() -> CompilerProfile:
-    cpython = sys.implementation.name == "cpython"
-    measured = _capacities() if cpython else {}
-    block_limit = measured.get("limit", sys.maxsize)
+    if sys.implementation.name == "cpython":
+        measured = _capacities()
+    else:
+        # Use CPython's block budget on other runtimes too. These are the
+        # capacities measured on CPython 3.9–3.11 (before PEP 709).
+        measured = {"limit": 20, "handler": 18, "named_handler": 18}
+        if sys.version_info >= (3, 10):
+            measured["async"] = 20
+    block_limit = measured["limit"]
 
     def cost(name: str) -> int:
         return block_limit - measured.get(name, block_limit)

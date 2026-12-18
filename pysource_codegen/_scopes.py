@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Callable
 
-from . import _syntax
 from ._generator import DeferredScope, Invalid
 from ._utils import arguments
 
@@ -120,6 +119,13 @@ class _ComprehensionState:
     in_target: bool = False
 
 
+# Earlier compilers looked up an assignment expression's original spelling
+# against already-mangled iteration names. Later targets always use symbols.
+_mangle_walrus = sys.version_info >= (3, 12, 3) or (
+    (3, 11, 9) <= sys.version_info < (3, 12)
+)
+
+
 class _WalrusTargets(CompilerOrderVisitor):
     def __init__(
         self,
@@ -186,7 +192,7 @@ class _WalrusTargets(CompilerOrderVisitor):
 
         def allowed(name: str) -> bool:
             symbol = self.scope.mangle(name)
-            if _syntax.mangle_walrus:
+            if _mangle_walrus:
                 name = symbol
             for scope in self.scopes:
                 if name in scope.bindings or (

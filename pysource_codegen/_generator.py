@@ -102,8 +102,6 @@ class Context:
     # Shared by all parameter kinds of one arguments node, including *args/**kwargs.
     argument_names: set[str] = field(default_factory=set)
     type_parameters: TypeParameterState = field(default_factory=TypeParameterState)
-    # True below a mapping value pattern, including through other patterns.
-    in_mapping_value: bool = False
     # Literal keys already placed in this mapping pattern; attributes stay dynamic.
     pattern_keys: set[object] = field(default_factory=set)
 

@@ -1,4 +1,5 @@
 import ast
+import sys
 import unittest
 import warnings
 from pathlib import Path
@@ -51,6 +52,10 @@ def add_sample(file: Path, loader: Callable[[Path], ast.Module]) -> None:
         expected = is_valid_python(tree, add_detail)
         if expected is None:
             self.skipTest(details[-1])
+        if sys.implementation.name == "pypy":
+            from ._pypy import cpython_verdict
+
+            expected = cpython_verdict(file.stem, expected)
         accepted = is_valid_ast(tree, add_detail)
         self.assertEqual(accepted, expected, "\n\n".join(details))
 

@@ -9,7 +9,7 @@ from typing import Any
 from typing import Callable
 from typing import ClassVar
 
-from . import _blocks, _syntax
+from . import _blocks
 from .ast_info import comprehensions, deferred_definitions
 from ._declarations import ScopeDeclarations
 from ._values import available_identifiers
@@ -49,6 +49,11 @@ py313plus = (3, 13) <= sys.version_info
 py314plus = (3, 14) <= sys.version_info
 py315plus = (3, 15) <= sys.version_info
 
+# The restriction on shadowing the implicit class dictionary cell was
+# backported to 3.12.10 and 3.13.3.
+_reserved_classdict = sys.version_info >= (3, 13, 3) or (
+    (3, 12, 10) <= sys.version_info < (3, 13)
+)
 _class_cells = {"__class__", "__classdict__"} if py312plus else {"__class__"}
 _type_parameter_nodes = ("TypeVar", "TypeVarTuple", "ParamSpec")
 
@@ -56,11 +61,7 @@ _annotation_owners = {
     "FunctionDef", "AsyncFunctionDef", "ClassDef", "arg", "AnnAssign",
     "TypeAlias", *_type_parameter_nodes,
 }
-_match_bindings = {("MatchAs", "name"), ("MatchStar", "name")}
-_mapping_rest_slots = int(_syntax.mapping_rest_capture)
-if _mapping_rest_slots:
-    _match_bindings.add(("MatchMapping", "rest"))
-
+_match_bindings = {("MatchAs", "name"), ("MatchStar", "name"), ("MatchMapping", "rest")}
 _annotation_fields = {
     ("AnnAssign", "annotation"),
     ("arg", "annotation"),
@@ -99,7 +100,7 @@ def _star_import_allowed(alias: NodeRef, context: Context) -> bool:
     owner = alias.parent
     assert isinstance(alias.node, ast.alias)
     return (
-        context.scope_kind in _syntax.star_import_scopes
+        context.scope_kind == "module"
         and owner is not None
         and isinstance(owner.node, ast.ImportFrom)
         and owner.lengths["names"] == 1
@@ -142,8 +143,8 @@ def _minimum_import_level(node: ast.ImportFrom) -> int:
 
 
 def _separate_annotation_scope(context: Context) -> bool:
-    # CPython 3.9 still counts names in postponed annotations as reads.
-    return py314plus or (context.future_annotations and _syntax.separate_annotations)
+    # On 3.9 even postponed annotations count as reads in the enclosing scope.
+    return py314plus or (py310plus and context.future_annotations)
 
 
 def _is_generic_annotation(node: NodeRef, position: tuple[str, str]) -> bool:
@@ -171,6 +172,7 @@ _reserved_bindings = {
     ("MatchAs", "name"),
     ("MatchStar", "name"),
     ("MatchMapping", "rest"),
+    ("MatchClass", "kwd_attrs"),
     ("TypeVar", "name"),
     ("TypeVarTuple", "name"),
     ("ParamSpec", "name"),
@@ -181,11 +183,12 @@ def _binds_debug(child: NodeRef, context: Context) -> bool:
     target = child.parent
     assert target is not None
     if child.position == ("Attribute", "attr"):
-        if target.position == ("AugAssign", "target"):
-            return not _syntax.augment_debug_attribute
-        if context.expr_context is ast.Del:
-            return not _syntax.delete_debug_attribute
-        return context.expr_context is ast.Store
+        # Older compilers permitted augmented assignments to this attribute.
+        if target.position == ("AugAssign", "target") and not py314plus:
+            return False
+        return context.expr_context is ast.Store or (
+            py314plus and context.expr_context is ast.Del
+        )
     if child.position == ("Name", "id"):
         if py314plus and target.position == ("AnnAssign", "target"):
             # A parenthesized annotation without a value no longer binds
@@ -195,10 +198,8 @@ def _binds_debug(child: NodeRef, context: Context) -> bool:
             assert isinstance(assignment, ast.AnnAssign)
             return assignment.value is not None
         return context.expr_context is ast.Store or (
-            not _syntax.delete_debug and context.expr_context is ast.Del
+            py310plus and context.expr_context is ast.Del
         )
-    if child.position == ("MatchClass", "kwd_attrs"):
-        return not _syntax.debug_pattern_keyword
     return child.position in _reserved_bindings
 
 
@@ -243,6 +244,7 @@ _pattern_literals = frozenset({"Attribute", "Constant", "UnaryOp", "BinOp"})
 _dotted_names = frozenset({"Attribute", "Name"})
 _pattern_children = {
     ("MatchValue", "value"): _pattern_literals,
+    ("MatchMapping", "keys"): _pattern_literals,
     ("MatchClass", "cls"): _dotted_names,
     ("Attribute", "value"): _dotted_names,
     ("UnaryOp", "op"): frozenset({"USub", "UAdd"} if py315plus else {"USub"}),
@@ -451,7 +453,7 @@ class StdGenerator(AstGenerator):
         index = child.parent_attr_index
         remaining = context.pending_captures
         count = len(remaining)
-        if child.position in _match_bindings:
+        if attr in ("name", "rest"):
             minimum, maximum = count, min(1, count)
         elif attr == "pattern":
             # MatchAs must keep one name for its own binding.
@@ -462,7 +464,7 @@ class StdGenerator(AstGenerator):
             if node.info.name == "MatchClass" and attr == "patterns":
                 last = last and not node.lengths["kwd_attrs"]
             # The last subpattern must finish, except for a possible **rest.
-            reserve = _mapping_rest_slots if node.info.name == "MatchMapping" else 0
+            reserve = 1 if node.info.name == "MatchMapping" else 0
             minimum = max(0, count - reserve) if last else 0
             maximum = count
         else:
@@ -702,10 +704,6 @@ class StdGenerator(AstGenerator):
         if context.in_pattern_expression and ast_type_name in (
             "expr", "unaryop", "operator"
         ):
-            if node.position == ("MatchMapping", "keys"):
-                if context.in_mapping_value:
-                    return _syntax.nested_mapping_keys
-                return _syntax.mapping_keys
             return _pattern_children.get(node.position, _no_child_types)
         if ast_type_name != "expr":
             return None
@@ -770,8 +768,6 @@ class StdGenerator(AstGenerator):
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         if not context.can_await:
-            raise Invalid
-        if context.in_restricted_annotation and not _syntax.postponed_await:
             raise Invalid
         if not self._suspension_allowed("Await", context):
             raise Invalid("Async generators cannot return a value")
@@ -919,17 +915,6 @@ class StdGenerator(AstGenerator):
             # Only prior direct siblings have been placed here. Nested targets
             # have their own sequence; expression unpacking has no such limit.
             raise Invalid("Multiple starred targets in one unpacking sequence")
-        if (
-            not _syntax.starred_singleton_iter
-            and not context.in_omitted_annotation
-            and p_info == ("List", "elts")
-            and par.lengths["elts"] == 1
-            and par.position == ("comprehension", "iter")
-        ):
-            clause = par.parent
-            assert clause is not None and isinstance(clause.node, ast.comprehension)
-            if clause.parent_attr_index and not clause.node.is_async:
-                raise Invalid("Cannot inline a starred comprehension iterable")
         if p_info != ("Tuple", "elts"):
             return
         if not py311plus and par.position == ("Subscript", "slice"):
@@ -954,14 +939,8 @@ class StdGenerator(AstGenerator):
     def _check_yield(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
-        # Some compilers omit the entire postponed annotation, even when
-        # the expression would be invalid inside a comprehension.
-        if (
-            _syntax.postponed_comprehension_yield
-            and context.future_annotations
-            and context.in_unevaluated_annotation
-        ):
-            return
+        # Python 3.9 allows yield in postponed annotations even at module
+        # and class scope. Comprehension restrictions still apply.
         if context.scope_kind != "function" and not context.in_unevaluated_annotation:
             raise Invalid
         if context.comprehension is not None:
@@ -982,16 +961,10 @@ class StdGenerator(AstGenerator):
     def _check_yield_from(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
-        if context.in_restricted_annotation and _syntax.postponed_yield_from:
-            return
+        # Unevaluated local annotations can contain yield from even in
+        # an async function. All other restrictions are shared with yield.
         if context.can_await and not context.in_unevaluated_annotation:
             raise Invalid
-        if (
-            not _syntax.async_local_yield_from
-            and context.function is not None
-            and context.function.is_async
-        ):
-            raise Invalid("yield from in an async function")
         self._check_yield(node, par, context)
 
     _child_checks: ClassVar[dict[
@@ -1029,8 +1002,6 @@ class StdGenerator(AstGenerator):
         assert node is not None
         position = child.position
         node_type, _ = position
-        if position == ("MatchMapping", "patterns"):
-            ctx.in_mapping_value = True
         if node_type == "MatchAs":
             ctx.match_as_has_name = bool(context.pending_captures)
 
@@ -1078,8 +1049,7 @@ class StdGenerator(AstGenerator):
         ctx.in_loop = False
         ctx.in_comprehension_target = False
         ctx.in_type_scope = False
-        if not _syntax.nested_annotation_checks:
-            ctx.in_restricted_annotation = False
+        ctx.in_restricted_annotation = False
         if ctx.scope_kind == "function":
             ctx.in_trystar_handler = False
         if kind != "Lambda":
@@ -1100,8 +1070,7 @@ class StdGenerator(AstGenerator):
             if plan.enclosing is not None:
                 ctx.can_await = self.replaying or plan.enclosing.is_async
         ctx.in_comprehension_target = False
-        if not _syntax.nested_annotation_checks:
-            ctx.in_restricted_annotation = False
+        ctx.in_restricted_annotation = False
 
     def _comprehension_context(self, ctx: Context, kind: str, attr: str) -> None:
         if attr != "generators":
@@ -1131,8 +1100,8 @@ class StdGenerator(AstGenerator):
             ctx.in_type_scope = True
             ctx.can_await = False
         if position in _annotation_fields:
-            ctx.in_restricted_annotation = py314plus or (py310plus and ctx.future_annotations)
-            if _separate_annotation_scope(ctx):
+            ctx.in_restricted_annotation = _separate_annotation_scope(ctx)
+            if ctx.in_restricted_annotation:
                 ctx.function = None
             local = position == ("AnnAssign", "annotation") and ctx.scope_kind == "function"
             if py314plus:
@@ -1146,14 +1115,14 @@ class StdGenerator(AstGenerator):
                 # On CPython 3.9 only simple names get postponed annotations at
                 # module and class scope, even with the future directive.
                 if (
-                    not _syntax.separate_annotations
+                    not py310plus
                     and isinstance(node.node, ast.AnnAssign)
                     and not node.node.simple
                     and ctx.scope_kind != "function"
                 ):
                     return
                 ctx.in_unevaluated_annotation = True
-                ctx.can_await = _syntax.postponed_await
+                ctx.can_await = not py310plus
             elif local:
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = True
@@ -1234,13 +1203,13 @@ class StdGenerator(AstGenerator):
         parent = node.node
         if attr == "name" and isinstance(parent, ast.alias):
             if value == "*" and not _star_import_allowed(node, context):
-                raise Invalid("Star import not allowed in this position")
+                raise Invalid("Expected a single unaliased star in a module-level from import")
             if parent.asname is None and self.use(value.partition(".")[0] == "__debug__"):
                 raise Invalid("Import binds __debug__ without an alias")
             return
         if (
             value == "__classdict__"
-            and not _syntax.classdict_parameter
+            and _reserved_classdict
             and kind in _type_parameter_nodes
         ):
             raise Invalid("Reserved type parameter name")
@@ -1327,8 +1296,7 @@ class StdGenerator(AstGenerator):
                 raise Invalid("Invalid relative import level")
             if self.use(
                 _is_future_import(parent) and (
-                    (parent.level != 0 and not _syntax.relative_future_import)
-                    or not _future_import_position(node)
+                    not _future_import_position(node)
                     or any(a.name not in __future__.all_feature_names for a in parent.names)
                 )
             ):
@@ -1358,9 +1326,9 @@ class StdGenerator(AstGenerator):
                 value = value.value
             if isinstance(value, ast.Name) and value.id == "_":
                 raise Invalid("A wildcard cannot start a class or value pattern")
-        elif value == "_" and (child.position in _match_bindings or attr == "rest"):
-            raise Invalid("The wildcard cannot bind a capture name")
         elif child.position in _match_bindings:
+            if value == "_":
+                raise Invalid("The wildcard cannot bind a capture name")
             expected = set() if value is None else {value}
             if child_context.pending_captures != expected:
                 raise Invalid("Binding does not match the assigned capture")
@@ -1537,7 +1505,7 @@ class StdGenerator(AstGenerator):
             if kind == "MatchSequence" and attr_name == "patterns":
                 minimum = 1
             elif kind == "MatchMapping" and attr_name == "patterns":
-                minimum = int(len(context.pending_captures) > _mapping_rest_slots)
+                minimum = int(len(context.pending_captures) > 1)
             elif kind == "MatchClass" and attr_name == "kwd_attrs":
                 minimum = int(not node.lengths["patterns"])
         if isinstance(owner, ast.arguments) and attr_name == "defaults":
