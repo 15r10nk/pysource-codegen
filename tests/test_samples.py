@@ -4,6 +4,7 @@ import warnings
 from pathlib import Path
 from typing import Callable
 
+from ._compiler import parse_source
 from ._validation import is_valid_python
 from pysource_codegen._codegen import is_valid_ast
 
@@ -12,7 +13,7 @@ def load_source(file: Path) -> ast.Module:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)
-            return ast.parse(file.read_text(), filename=str(file))
+            return parse_source(file.read_text(), filename=str(file))
     except SyntaxError as error:
         # A source feature unavailable on this interpreter has no AST to replay.
         raise unittest.SkipTest(

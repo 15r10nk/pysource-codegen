@@ -12,12 +12,13 @@ from pysource_codegen._generator import NodeRef
 from pysource_codegen.types import UnionNodeType
 from pysource_minimize import minimize
 
+from ._compiler import parse_source
 from ._validation import is_valid_python
 
 
 def source_bug_found(code: str) -> bool:
     try:
-        tree: ast.Module = ast.parse(code)
+        tree: ast.Module = parse_source(code)
     except Exception:
         return False
 

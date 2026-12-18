@@ -8,7 +8,7 @@ from typing import Callable, TypeVar
 from pysource_codegen._utils import equal_ast
 from pysource_codegen._utils import unparse
 
-from ._compiler import _compile_python
+from ._compiler import _compile_python, parse_source, ParserCrash
 
 
 _Node = TypeVar("_Node", bound=ast.AST)
@@ -63,7 +63,7 @@ def _roundtrips(
 ) -> bool:
     # Parse the original source first so stale template text cannot hide
     # a changed expression, conversion or format specifier.
-    parsed = ast.parse(source)
+    parsed = parse_source(source)
     needs_normalization = bool(tree.type_ignores) or (
         sys.version_info >= (3, 14)
         and any(isinstance(node, ast.Interpolation) for node in ast.walk(tree))
@@ -136,6 +136,9 @@ def is_valid_python(
             source = unparse(tree)
             if not _roundtrips(tree, source, add_detail):
                 return False
+    except ParserCrash as error:
+        add_detail("Parser crash:", error)
+        return None
     except Exception as error:
         add_detail(type(error).__name__ + ":", error)
         return False

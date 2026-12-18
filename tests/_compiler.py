@@ -13,9 +13,16 @@ import signal
 import subprocess
 import sys
 import warnings
-from typing import Callable
+from typing import Callable, NamedTuple
 
 CRASHES = Path(__file__).resolve().parents[1] / "crashes"
+
+
+def crash_directory() -> Path:
+    version = sys.version.split()[0]
+    if sys.implementation.name != "cpython":
+        version = f"{sys.implementation.name}-{version}"
+    return CRASHES / version
 
 
 def _serve() -> None:
@@ -26,10 +33,11 @@ def _serve() -> None:
     except ImportError:
         pass
     warnings.simplefilter("ignore", SyntaxWarning)
+    warnings.simplefilter("ignore", DeprecationWarning)
     print("ready", flush=True)
     while True:
         try:
-            source, tree = pickle.load(sys.stdin.buffer)
+            source, tree, parse_only = pickle.load(sys.stdin.buffer)
         except EOFError:
             return
 
@@ -37,9 +45,13 @@ def _serve() -> None:
         if hasattr(signal, "alarm"):
             signal.alarm(10)
         try:
-            compile(source, "<source>", "exec", dont_inherit=True)
-            print("ast", flush=True)
-            compile(ast.fix_missing_locations(tree), "<ast>", "exec", dont_inherit=True)
+            if parse_only:
+                ast.parse(source)
+            else:
+                compile(source, "<source>", "exec", dont_inherit=True)
+            if tree is not None:
+                print("ast", flush=True)
+                compile(ast.fix_missing_locations(tree), "<ast>", "exec", dont_inherit=True)
         except (SystemError, AssertionError) as error:
             print("crash", ascii(error), flush=True)
             return
@@ -81,16 +93,17 @@ def _compiler() -> subprocess.Popen[bytes]:
     return _worker
 
 
-def _save_crash(source: str, tree: ast.Module | None) -> Path:
-    if tree is not None:
-        # Re-parsing source loses fields such as Interpolation.str=None.
-        source = (
-            "from ast import *\nfrom math import inf, nan\n\n"
-            f"tree = {ast.dump(tree, include_attributes=True, indent=2)}\n"
-            "compile(fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)\n"
-        )
+AST_PREFIX = "from ast import *\nfrom math import inf, nan\n\ntree = "
+AST_SUFFIX = "\ncompile(fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)\n"
+
+
+def ast_reproducer(tree: ast.Module) -> str:
+    # Re-parsing source loses fields such as Interpolation.str=None.
+    return AST_PREFIX + ast.dump(tree, include_attributes=True, indent=2) + AST_SUFFIX
+
+
+def save_crash(source: str, directory: Path) -> Path:
     data = source.encode("utf-8")
-    directory = CRASHES / sys.version.split()[0]
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (hashlib.sha256(data).hexdigest() + ".py")
     try:
@@ -110,29 +123,34 @@ class _TreePickler(pickle.Pickler):
         return NotImplemented
 
 
-def _compile_python(
-    source: str, tree: ast.Module, add_detail: Callable[..., None]
-) -> bool | None:
-    """Return None when the compiler cannot give a validity verdict."""
+class Failure(NamedTuple):
+    phase: str
+    error: str
+    crash: bool
+
+
+def compile_failure(
+    source: str, tree: ast.Module | None = None, *, parse_only: bool = False
+) -> Failure | None:
+    """Run in isolation without recording intermediate minimization candidates."""
     data = io.BytesIO()
-    _TreePickler(data, protocol=pickle.HIGHEST_PROTOCOL).dump((source, tree))
+    _TreePickler(data, protocol=pickle.HIGHEST_PROTOCOL).dump((source, tree, parse_only))
     worker = _compiler()
     assert worker.stdin is not None and worker.stdout is not None
-    ast_phase = False
+    phase = "parse" if parse_only else "source"
     try:
         worker.stdin.write(data.getbuffer())
         worker.stdin.flush()
         reply = worker.stdout.readline().strip()
         if reply == b"ast":
-            ast_phase = True
+            phase = "ast"
             reply = worker.stdout.readline().strip()
     except BrokenPipeError:
         reply = b""
     if reply == b"valid":
-        return True
+        return None
     if reply.startswith(b"invalid "):
-        add_detail(reply.decode("ascii"))
-        return False
+        return Failure(phase, reply[8:].decode("ascii"), False)
 
     if reply.startswith(b"crash "):
         error = reply[6:].decode("ascii")
@@ -142,8 +160,40 @@ def _compile_python(
         _close()
         raise RuntimeError(f"Unexpected compiler worker response: {reply!r}")
     _close()
-    path = _save_crash(source, tree if ast_phase else None)
-    add_detail("Compiler crash:", error, path)
+    return Failure(phase, error, True)
+
+
+class ParserCrash(SyntaxError):
+    """No AST is available for this input."""
+
+
+def parse_source(source: str, filename: str = "<unknown>") -> ast.Module:
+    # On PyPy 3.9 even ast.parse("del [],0") can segfault. Only parse
+    # inputs in this process after the worker has parsed them successfully.
+    if sys.implementation.name == "pypy" and sys.version_info[:2] == (3, 9):
+        failure = compile_failure(source, parse_only=True)
+        if failure is not None:
+            if failure.crash:
+                path = save_crash(source, crash_directory())
+                raise ParserCrash(f"{failure.error}, saved to {path}")
+            raise SyntaxError(failure.error)
+    return ast.parse(source, filename=filename)
+
+
+def _compile_python(
+    source: str, tree: ast.Module, add_detail: Callable[..., None]
+) -> bool | None:
+    """Return None when the compiler cannot give a validity verdict."""
+    failure = compile_failure(source, tree)
+    if failure is None:
+        return True
+    if not failure.crash:
+        add_detail(failure.phase, failure.error)
+        return False
+    if failure.phase == "ast":
+        source = ast_reproducer(tree)
+    path = save_crash(source, crash_directory())
+    add_detail("Compiler crash:", failure.error, path)
     return None
 
 

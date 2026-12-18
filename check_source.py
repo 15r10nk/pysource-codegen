@@ -33,7 +33,7 @@ from rich.progress import TimeRemainingColumn
 from pysource_codegen._codegen import is_valid_ast
 from pysource_minimize import CouldNotMinimize
 from pysource_minimize import minimize
-from tests._compiler import CRASHES
+from tests._compiler import CRASHES, parse_source
 from tests._validation import is_valid_python
 
 
@@ -41,7 +41,7 @@ def source_outcomes(source: str) -> tuple[bool, bool] | None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
         try:
-            tree = ast.parse(source)
+            tree = parse_source(source)
         except SyntaxError:
             # There is no AST for the checker to replay.
             return None
