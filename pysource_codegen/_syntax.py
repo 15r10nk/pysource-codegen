@@ -47,12 +47,19 @@ postponed_comprehension_yield = accepts(_future + "x: [(yield x) for x in it]")
 # inside nested lambda and comprehension scopes.
 nested_annotation_checks = not accepts(_future + "x: (lambda: (yield 0))")
 
-# PyPy can accept the source but reject the same key in a supplied AST.
-mapping_keys = {"Constant", "Attribute"}
-if accepts("match x:\n    case {-1: _}: pass", as_ast=True):
-    mapping_keys.add("UnaryOp")
-if accepts("match x:\n    case {1 + 2j: _}: pass", as_ast=True):
-    mapping_keys.add("BinOp")
+
+def _mapping_keys(pattern: str) -> frozenset[str]:
+    # PyPy's AST validator checks mapping keys but skips their value patterns.
+    keys = {"Constant", "Attribute"}
+    for kind, literal in (("UnaryOp", "-1"), ("BinOp", "1 + 2j")):
+        source = f"match x:\n    case {pattern.replace('KEY', literal)}: pass"
+        if accepts(source, as_ast=True):
+            keys.add(kind)
+    return frozenset(keys)
+
+
+mapping_keys = _mapping_keys("{KEY: _}")
+nested_mapping_keys = _mapping_keys("{0: {KEY: _}}")
 
 # PyPy assigns **rest separately from the captures checked across OR arms.
 mapping_rest_capture = accepts("match x:\n    case {**a} | {'k': a}: pass")

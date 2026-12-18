@@ -243,7 +243,6 @@ _pattern_literals = frozenset({"Attribute", "Constant", "UnaryOp", "BinOp"})
 _dotted_names = frozenset({"Attribute", "Name"})
 _pattern_children = {
     ("MatchValue", "value"): _pattern_literals,
-    ("MatchMapping", "keys"): frozenset(_syntax.mapping_keys),
     ("MatchClass", "cls"): _dotted_names,
     ("Attribute", "value"): _dotted_names,
     ("UnaryOp", "op"): frozenset({"USub", "UAdd"} if py315plus else {"USub"}),
@@ -703,6 +702,10 @@ class StdGenerator(AstGenerator):
         if context.in_pattern_expression and ast_type_name in (
             "expr", "unaryop", "operator"
         ):
+            if node.position == ("MatchMapping", "keys"):
+                if context.in_mapping_value:
+                    return _syntax.nested_mapping_keys
+                return _syntax.mapping_keys
             return _pattern_children.get(node.position, _no_child_types)
         if ast_type_name != "expr":
             return None
@@ -1023,6 +1026,8 @@ class StdGenerator(AstGenerator):
         assert node is not None
         position = child.position
         node_type, _ = position
+        if position == ("MatchMapping", "patterns"):
+            ctx.in_mapping_value = True
         if node_type == "MatchAs":
             ctx.match_as_has_name = bool(context.pending_captures)
 
