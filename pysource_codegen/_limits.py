@@ -1,6 +1,7 @@
 import ast
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pkgutil import get_data
 
@@ -94,38 +95,39 @@ def _compiler_profile() -> CompilerProfile:
 compiler_profile = _compiler_profile()
 
 
-def calc_f_string_expr_limit() -> int:
-    n = 0
-    s = "1"
-    while True:
-        for q in ("'", '"', '"""', "'''"):
-            ns = "f" + q + "{" + s + "}" + q
-
-            try:
-                compile(ns, "<f-string probe>", "eval", dont_inherit=True)
-                s = ns
-                break
-            except SyntaxError:
-                continue
-        else:
-            return n
-        n += 1
-
-
-def calc_f_string_format_limit() -> int:
-    n = 0
-    s = "{1}"
-    while True:
-        s = "{2:" + s + "}"
-
+def _nesting_limit(source: Callable[[int], str]) -> int:
+    def fits(depth: int) -> bool:
         try:
-            compile(f"f'{s}'", "<f-string probe>", "eval", dont_inherit=True)
+            compile(source(depth), "<f-string probe>", "eval", dont_inherit=True)
         except SyntaxError:
-            break
-        n += 1
+            return False
+        return True
 
-    return n
+    low, high = 0, 1
+    while fits(high):
+        low, high = high, high * 2
+    while high - low > 1:
+        mid = (low + high) // 2
+        if fits(mid):
+            low = mid
+        else:
+            high = mid
+    return low
 
 
-f_string_expr_limit = calc_f_string_expr_limit()
-f_string_format_limit = calc_f_string_format_limit()
+def _nested_expression(depth: int) -> str:
+    # Before PEP 701 each enclosing f-string needs a different delimiter.
+    quotes = ("'", '"', '"""', "'''")
+    source = "1"
+    for level in range(depth):
+        quote = quotes[level % len(quotes)]
+        source = "f" + quote + "{" + source + "}" + quote
+    return source
+
+
+def _nested_format(depth: int) -> str:
+    return "f'" + "{2:" * depth + "{1}" + "}" * depth + "'"
+
+
+f_string_expr_limit = _nesting_limit(_nested_expression)
+f_string_format_limit = _nesting_limit(_nested_format)
