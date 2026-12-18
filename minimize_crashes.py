@@ -64,7 +64,7 @@ def signature(failure: Failure | None) -> Failure | None:
     # unit's address as a signed decimal before its symbol dump.
     error = re.sub(r"object at 0x[0-9a-f]+", "object", failure.error)
     error = re.sub(r" \(-?\d+\); symbols:", "; symbols:", error)
-    return Failure(failure.phase, error, True)
+    return Failure(failure.phase, error, True, failure.diagnostics)
 
 
 def replay(source: str) -> Failure | None:
@@ -144,6 +144,7 @@ def main() -> None:
                 "error": failure.error,
                 "sample": path.name,
                 "originals": [p.name for p in paths],
+                "first_input_stderr": failure.diagnostics,
             }
         )
 

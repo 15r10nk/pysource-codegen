@@ -299,7 +299,8 @@ its saved failures. Pass a directory to check the same inputs on another build.
 The tool groups failures by phase and normalized error or exit status. It shrinks
 the smallest example in each group and verifies that the result still fails.
 The originals remain untouched. `minimized/<replay_version>/index.json` maps
-each representative to its inputs and lists cases that no longer reproduce.
+each representative to its inputs, includes native diagnostics for the first
+input and lists cases that no longer reproduce.
 A shared signal alone does not establish a common cause.
 
 Source syntax and AST node classes unavailable on a Python version are reported

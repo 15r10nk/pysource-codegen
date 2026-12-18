@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import atexit
+from dataclasses import dataclass, field
 import hashlib
 import io
 import os
@@ -13,7 +14,7 @@ import signal
 import subprocess
 import sys
 import warnings
-from typing import Callable, NamedTuple
+from typing import BinaryIO, Callable
 
 CRASHES = Path(__file__).resolve().parents[1] / "crashes"
 
@@ -69,33 +70,54 @@ def _serve() -> None:
                 signal.alarm(0)
 
 
-_worker: subprocess.Popen[bytes] | None = None
-_owner = 0
+class _Worker:
+    def __init__(self) -> None:
+        from tempfile import TemporaryFile
 
-
-@atexit.register
-def _close() -> None:
-    global _worker
-    if _worker is not None and _owner == os.getpid():
-        with _worker:
-            _worker.kill()
-        _worker = None
-
-
-def _compiler() -> subprocess.Popen[bytes]:
-    global _worker, _owner
-    if _worker is None or _owner != os.getpid() or _worker.poll() is not None:
-        _owner = os.getpid()
-        _worker = subprocess.Popen(
+        self.owner = os.getpid()
+        # A native traceback can fill a pipe before the worker exits. Read
+        # diagnostics only on failure, without flooding the progress display.
+        self.diagnostics: BinaryIO = TemporaryFile()
+        self.process = subprocess.Popen(
             [sys.executable, "-IS", __file__],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
+            stderr=self.diagnostics,
         )
-        assert _worker.stdout is not None
-        if _worker.stdout.readline().strip() != b"ready":
-            _close()
-            raise RuntimeError("Could not start compiler worker")
-    return _worker
+        assert self.process.stdout is not None
+        if self.process.stdout.readline().strip() != b"ready":
+            message = self.close()
+            raise RuntimeError(f"Could not start compiler worker: {message}")
+
+    def close(self) -> str:
+        with self.diagnostics, self.process:
+            self.process.kill()
+            self.process.wait()
+            self.diagnostics.seek(0)
+            return self.diagnostics.read().decode("utf-8", errors="replace")
+
+
+_worker: _Worker | None = None
+
+
+@atexit.register
+def _close() -> str:
+    global _worker
+    if _worker is None or _worker.owner != os.getpid():
+        return ""
+    worker, _worker = _worker, None
+    return worker.close()
+
+
+def _compiler() -> subprocess.Popen[bytes]:
+    global _worker
+    if (
+        _worker is None
+        or _worker.owner != os.getpid()
+        or _worker.process.poll() is not None
+    ):
+        _worker = _Worker()
+    return _worker.process
 
 
 AST_PREFIX = "from ast import *\nfrom math import inf, nan\n\ntree = "
@@ -128,10 +150,12 @@ class _TreePickler(pickle.Pickler):
         return NotImplemented
 
 
-class Failure(NamedTuple):
+@dataclass(frozen=True)
+class Failure:
     phase: str
     error: str
     crash: bool
+    diagnostics: str = field(default="", compare=False, repr=False)
 
 
 def compile_failure(
@@ -162,10 +186,9 @@ def compile_failure(
     elif not reply and worker.wait() not in (0, 1):
         error = f"exit status {worker.returncode}"
     else:
-        _close()
-        raise RuntimeError(f"Unexpected compiler worker response: {reply!r}")
-    _close()
-    return Failure(phase, error, True)
+        diagnostics = _close()
+        raise RuntimeError(f"Unexpected compiler worker response: {reply!r} {diagnostics}")
+    return Failure(phase, error, True, _close())
 
 
 class ParserCrash(SyntaxError):
