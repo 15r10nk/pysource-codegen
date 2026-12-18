@@ -19,7 +19,7 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import wait
 from pathlib import Path
 from time import monotonic
-from typing import Callable
+from typing import Callable, Iterator
 
 from rich.console import Console
 from rich.progress import BarColumn
@@ -121,6 +121,21 @@ def cache_context() -> str:
     return digest.hexdigest()
 
 
+def python_files(root: Path) -> Iterator[Path]:
+    # os.walk does not descend into directory symlinks. Resolve the root
+    # once and only resolve individual files when they are symlinks.
+    for directory, subdirs, names in os.walk(root.resolve()):
+        parent = Path(directory)
+        if parent.is_relative_to(CRASHES) or parent.is_relative_to(PYPY_ISSUES):
+            subdirs.clear()
+            continue
+        for name in names:
+            if os.path.normcase(name).endswith(".py"):
+                file = parent / name
+                if file.is_file():
+                    yield file.resolve() if file.is_symlink() else file
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -163,13 +178,7 @@ def main() -> None:
             if path.is_file():
                 files.add(path.resolve())
             elif path.is_dir():
-                files.update(
-                    file.resolve()
-                    for file in path.resolve().rglob("*.py")
-                    if file.is_file()
-                    and CRASHES not in file.parents
-                    and PYPY_ISSUES not in file.parents
-                )
+                files.update(python_files(path))
             else:
                 parser.error(f"Path does not exist: {path}")
 
