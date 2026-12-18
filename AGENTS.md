@@ -284,6 +284,12 @@ CPython defines the reference for each Python version. On PyPy, use the
 verified CPython verdicts in `tests/_pypy.py` for known sample differences.
 Check new differences against matching CPython before recording them.
 Keep interpreter bugs out of the generation rules.
+
+On PyPy, `find_new_issue.py` and `check_source.py` save minimized candidates
+under `pypy_issues/<python_version>/<kind>_samples/` by default. These are
+unverified findings. Review each fixture before copying it to the matching
+`tests/` directory and rerunning the sample with the corresponding CPython.
+A checker mismatch there still needs investigation in the project.
 Directory names describe the sample's origin. The same sample may be valid
 on one Python version and invalid on another.
 

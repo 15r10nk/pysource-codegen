@@ -5,6 +5,18 @@ and 3.11.17. Keep testing the checker even when PyPy disagrees.
 """
 
 import sys
+from pathlib import Path
+
+PYPY_ISSUES = Path(__file__).resolve().parents[1] / "pypy_issues"
+
+
+def sample_directory(kind: str) -> Path:
+    """Keep unverified PyPy findings out of the regression suite."""
+    root = Path(__file__).parent
+    if sys.implementation.name == "pypy":
+        root = PYPY_ISSUES / sys.version.split()[0]
+    return root / f"{kind}_samples"
+
 
 # Sample id -> (affected Python minors, expected CPython validity).
 _REFERENCE: dict[str, tuple[tuple[int, ...], bool]] = {

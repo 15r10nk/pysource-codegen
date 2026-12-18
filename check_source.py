@@ -34,6 +34,7 @@ from pysource_codegen._codegen import is_valid_ast
 from pysource_minimize import CouldNotMinimize
 from pysource_minimize import minimize
 from tests._compiler import CRASHES, parse_source
+from tests._pypy import PYPY_ISSUES, sample_directory
 from tests._validation import is_valid_python
 
 
@@ -128,8 +129,8 @@ def main() -> None:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path(__file__).parent / "tests" / "valid_source_samples",
-        help="Directory for minimized samples (default: tests/valid_source_samples)",
+        default=sample_directory("valid_source"),
+        help="Directory for minimized samples (default: %(default)s)",
     )
     parser.add_argument(
         "--all",
@@ -165,7 +166,9 @@ def main() -> None:
                 files.update(
                     file.resolve()
                     for file in path.resolve().rglob("*.py")
-                    if file.is_file() and CRASHES not in file.parents
+                    if file.is_file()
+                    and CRASHES not in file.parents
+                    and PYPY_ISSUES not in file.parents
                 )
             else:
                 parser.error(f"Path does not exist: {path}")

@@ -12,3 +12,4 @@ uv.lock
 
 .check_source_cache.sqlite3*
 /crashes/
+/pypy_issues/

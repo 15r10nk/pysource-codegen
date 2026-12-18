@@ -12,11 +12,11 @@ from concurrent.futures import FIRST_COMPLETED
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import wait
 from dataclasses import dataclass
-from pathlib import Path
 from random import randrange
 from typing import Any
 from typing import Callable
 
+from tests._pypy import PYPY_ISSUES, sample_directory
 from tests.find_invalid_ast import minimize_invalid_ast
 from tests.find_invalid_ast import probe_invalid_ast
 from tests.find_valid_source import minimize_valid_source
@@ -156,10 +156,12 @@ if __name__ == "__main__":
             raise SystemExit(pre_check.returncode)
 
     def save_sample(kind: str, content: str) -> None:
-        sample_dir = Path(__file__).parent / "tests" / f"{kind}_samples"
+        sample_dir = sample_directory(kind)
+        sample_dir.mkdir(parents=True, exist_ok=True)
         name = sample_dir / f"{hashlib.sha256(content.encode()).hexdigest()}.py"
         name.write_text(content)
-        subprocess.run(["git", "add", str(name)], check=True)
+        if PYPY_ISSUES not in name.parents:
+            subprocess.run(["git", "add", str(name)], check=True)
         print(content)
         print(f"Saved: {name}")
 
