@@ -19,6 +19,7 @@ def accepts(source: str, *, as_ast: bool = False) -> bool:
 delete_debug = accepts("del __debug__")
 delete_debug_attribute = accepts("del obj.__debug__")
 augment_debug_attribute = accepts("obj.__debug__ += 1")
+classdict_parameter = accepts("type A[__classdict__] = int")
 debug_pattern_keyword = accepts("match x:\n    case C(__debug__=y): pass")
 
 star_import_scopes = {"module"}
