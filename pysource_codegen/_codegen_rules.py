@@ -55,6 +55,8 @@ _reserved_classdict = sys.version_info >= (3, 13, 3) or (
     (3, 12, 10) <= sys.version_info < (3, 13)
 )
 _class_cells = {"__class__", "__classdict__"} if py312plus else {"__class__"}
+if py314plus:
+    _class_cells.add("__conditional_annotations__")
 _type_parameter_nodes = ("TypeVar", "TypeVarTuple", "ParamSpec")
 
 _annotation_owners = {
