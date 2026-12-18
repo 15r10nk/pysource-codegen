@@ -85,7 +85,7 @@ def _is_format_spec(node: NodeRef) -> bool:
 
 def _identifier_names(position: tuple[str, str], context: Context) -> set[str] | None:
     if position == ("keyword", "arg"):
-        return context.keyword_names
+        return None if context.in_omitted_annotation else context.keyword_names
     if position == ("arg", "arg"):
         return context.argument_names
     if position == ("MatchClass", "kwd_attrs"):
@@ -876,7 +876,7 @@ class StdGenerator(AstGenerator):
     ) -> None:
         p_info = node.position
         if (
-            context.skip_unpacking_checks
+            context.in_omitted_annotation
             and context.expr_context is ast.Store
             and p_info != ("Starred", "value")
         ):
@@ -918,7 +918,7 @@ class StdGenerator(AstGenerator):
             raise Invalid("Multiple starred targets in one unpacking sequence")
         if (
             not _syntax.starred_singleton_iter
-            and not context.skip_unpacking_checks
+            and not context.in_omitted_annotation
             and p_info == ("List", "elts")
             and par.lengths["elts"] == 1
             and par.position == ("comprehension", "iter")
@@ -1136,7 +1136,7 @@ class StdGenerator(AstGenerator):
                 ctx.can_await = False
                 # Non-simple annotations are also validated in an evaluated
                 # position by the sample runner.
-                ctx.skip_unpacking_checks = (local or ctx.future_annotations) and (
+                ctx.in_omitted_annotation = (local or ctx.future_annotations) and (
                     not isinstance(node.node, ast.AnnAssign) or bool(node.node.simple)
                 )
             elif ctx.future_annotations:
@@ -1155,7 +1155,7 @@ class StdGenerator(AstGenerator):
                 ctx.in_unevaluated_annotation = True
                 ctx.can_await = True
             if not py314plus:
-                ctx.skip_unpacking_checks = ctx.in_unevaluated_annotation
+                ctx.in_omitted_annotation = ctx.in_unevaluated_annotation
 
         if type_scope or (py314plus and position in _annotation_fields):
             ctx.function = None
