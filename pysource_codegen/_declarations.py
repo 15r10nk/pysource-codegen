@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable, Sequence
 
 from ._generator import DeferredScope, Invalid
-from ._scopes import CompilerOrderVisitor, defaults, visit_walrus_bindings
+from ._scopes import CompilerOrderVisitor, defaults, mangle_walrus, visit_walrus_bindings
 from ._utils import arguments
 from ._values import available_identifiers
 
@@ -52,7 +52,16 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         # preventing a subsequent global declaration there.
         if self.is_module_scope:
             return
-        visit_walrus_bindings(node, self.visit)
+        visit_walrus_bindings(node, self._walrus_binding)
+
+    def _walrus_binding(self, target: ast.AST) -> None:
+        if not mangle_walrus and isinstance(target, ast.Name):
+            # A missed global lookup makes the comprehension request a
+            # nonlocal binding, which the global declaration rules out.
+            symbol = self.scope.mangle(target.id)
+            if symbol != target.id and symbol in self.used_globals:
+                raise Invalid("No nonlocal binding for private global walrus")
+        self.visit(target)
 
     def visit_comprehension_body(self, node):
         self.search_walrus(node)

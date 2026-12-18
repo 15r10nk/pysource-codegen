@@ -120,8 +120,8 @@ class _ComprehensionState:
 
 
 # Earlier compilers looked up an assignment expression's original spelling
-# against already-mangled iteration names. Later targets always use symbols.
-_mangle_walrus = sys.version_info >= (3, 12, 3) or (
+# against already-mangled iteration and global names. Fixed in 3.11.9 and 3.12.3.
+mangle_walrus = sys.version_info >= (3, 12, 3) or (
     (3, 11, 9) <= sys.version_info < (3, 12)
 )
 
@@ -192,7 +192,7 @@ class _WalrusTargets(CompilerOrderVisitor):
 
         def allowed(name: str) -> bool:
             symbol = self.scope.mangle(name)
-            if _mangle_walrus:
+            if mangle_walrus:
                 name = symbol
             for scope in self.scopes:
                 if name in scope.bindings or (
