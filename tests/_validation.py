@@ -3,43 +3,15 @@ from __future__ import annotations
 import ast
 import sys
 import warnings
-from typing import Callable, TypeVar
+from typing import Callable
 
-from pysource_codegen._utils import equal_ast
+from pysource_codegen._utils import copy_interpolation_text, equal_ast
 from pysource_codegen._utils import unparse
 
 from ._compiler import _compile_python, parse_source, ParserCrash
 
 
-_Node = TypeVar("_Node", bound=ast.AST)
-
-
-def _copy_tree(node: _Node) -> _Node:
-    """Copy AST fields and lists, sharing immutable leaves and source locations."""
-    # Bypass constructors. Some 3.15 releases cannot reconstruct a
-    # keyword with an implicit arg=None via deepcopy or pickle.
-    result = type(node).__new__(type(node))
-    vars(result).update(vars(node))
-    for field, value in ast.iter_fields(node):
-        if isinstance(value, ast.AST):
-            value = _copy_tree(value)
-        elif isinstance(value, list):
-            value = [_copy_tree(x) if isinstance(x, ast.AST) else x for x in value]
-        setattr(result, field, value)
-    return result
-
-
-def _normalize_roundtrip(tree: ast.Module) -> None:
-    """Normalize type ignores and template text in place."""
-    tree.type_ignores = []
-    if sys.version_info >= (3, 14):
-        _normalize_template_text(tree)
-
-
 def _normalize_template_text(node: ast.AST) -> None:
-    # Render nested expressions only after canonicalizing their own text.
-    for child in ast.iter_child_nodes(node):
-        _normalize_template_text(child)
     if sys.version_info >= (3, 14) and isinstance(node, ast.Interpolation):
         field = ast.Interpolation(
             value=node.value,
@@ -64,20 +36,18 @@ def _roundtrips(
     # Parse the original source first so stale template text cannot hide
     # a changed expression, conversion or format specifier.
     parsed = parse_source(source)
-    needs_normalization = bool(tree.type_ignores) or (
-        sys.version_info >= (3, 14)
-        and any(isinstance(node, ast.Interpolation) for node in ast.walk(tree))
-    )
-    if not needs_normalization:
-        return equal_ast(parsed, tree, add_detail)
-
-    normalized = _copy_tree(tree)
-    _normalize_roundtrip(normalized)
-    _normalize_roundtrip(parsed)
-    if not equal_ast(parsed, normalized, add_detail):
+    if tree.type_ignores:
+        # The parser drops type ignores unless type_comments=True.
+        tree = ast.Module(body=tree.body, type_ignores=[])
+    interpolations = copy_interpolation_text(parsed, tree)
+    if not equal_ast(parsed, tree, add_detail):
         return False
-    # Check the canonical text too. Some parsers corrupt Interpolation.str.
-    return equal_ast(ast.parse(unparse(normalized)), normalized, add_detail)
+    if not interpolations:
+        return True
+    # Render nested expressions before the interpolations containing them.
+    for field in reversed(interpolations):
+        _normalize_template_text(field)
+    return equal_ast(ast.parse(unparse(parsed)), parsed, add_detail)
 
 
 def _valid_nodes(tree: ast.Module, add_detail: Callable[..., None]) -> bool | None:
@@ -97,7 +67,7 @@ def _valid_nodes(tree: ast.Module, add_detail: Callable[..., None]) -> bool | No
                 body=[
                     ast.AnnAssign(
                         target=ast.Name(id="a", ctx=ast.Store()),
-                        annotation=_copy_tree(node.annotation),
+                        annotation=node.annotation,
                         value=ast.Constant(value=None),
                         simple=1,
                     )

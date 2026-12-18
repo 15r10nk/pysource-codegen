@@ -14,6 +14,7 @@ __all__ = [
     "ast_literal",
     "arguments",
     "equal_ast",
+    "copy_interpolation_text",
     "interpolation_text_matches",
     "unparse",
 ]
@@ -41,13 +42,19 @@ def interpolation_text_matches(node: ast.AST) -> bool:
     ):
         return False
     parsed = template.values[0]
-    # Each nested interpolation has its own text check. Ignore spelling
-    # differences such as redundant parentheses at every depth, preserving
-    # the parsed expressions, conversions and format specs for comparison.
-    for actual, expected in zip(ast.walk(parsed), ast.walk(node)):
-        if isinstance(actual, ast.Interpolation) and isinstance(expected, ast.Interpolation):
-            actual.str = expected.str
+    copy_interpolation_text(parsed, node)
     return equal_ast(parsed, node)
+
+
+def copy_interpolation_text(parsed: ast.AST, original: ast.AST) -> list[ast.AST]:
+    """Align spelling only, leaving expression structure for equal_ast to check."""
+    fields: list[ast.AST] = []
+    if sys.version_info >= (3, 14):
+        for actual, expected in zip(ast.walk(parsed), ast.walk(original)):
+            if isinstance(actual, ast.Interpolation) and isinstance(expected, ast.Interpolation):
+                actual.str = expected.str
+                fields.append(actual)
+    return fields
 
 
 def ast_dump(node: object) -> str:
