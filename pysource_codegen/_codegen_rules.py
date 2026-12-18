@@ -61,7 +61,11 @@ _annotation_owners = {
     "FunctionDef", "AsyncFunctionDef", "ClassDef", "arg", "AnnAssign",
     "TypeAlias", *_type_parameter_nodes,
 }
-_match_bindings = {("MatchAs", "name"), ("MatchStar", "name"), ("MatchMapping", "rest")}
+_match_bindings = {("MatchAs", "name"), ("MatchStar", "name")}
+_mapping_rest_slots = int(_syntax.mapping_rest_capture)
+if _mapping_rest_slots:
+    _match_bindings.add(("MatchMapping", "rest"))
+
 _annotation_fields = {
     ("AnnAssign", "annotation"),
     ("arg", "annotation"),
@@ -453,7 +457,7 @@ class StdGenerator(AstGenerator):
         index = child.parent_attr_index
         remaining = context.pending_captures
         count = len(remaining)
-        if attr in ("name", "rest"):
+        if child.position in _match_bindings:
             minimum, maximum = count, min(1, count)
         elif attr == "pattern":
             # MatchAs must keep one name for its own binding.
@@ -464,7 +468,7 @@ class StdGenerator(AstGenerator):
             if node.info.name == "MatchClass" and attr == "patterns":
                 last = last and not node.lengths["kwd_attrs"]
             # The last subpattern must finish, except for a possible **rest.
-            reserve = 1 if node.info.name == "MatchMapping" else 0
+            reserve = _mapping_rest_slots if node.info.name == "MatchMapping" else 0
             minimum = max(0, count - reserve) if last else 0
             maximum = count
         else:
@@ -1329,9 +1333,9 @@ class StdGenerator(AstGenerator):
                 value = value.value
             if isinstance(value, ast.Name) and value.id == "_":
                 raise Invalid("A wildcard cannot start a class or value pattern")
+        elif value == "_" and (child.position in _match_bindings or attr == "rest"):
+            raise Invalid("The wildcard cannot bind a capture name")
         elif child.position in _match_bindings:
-            if value == "_":
-                raise Invalid("The wildcard cannot bind a capture name")
             expected = set() if value is None else {value}
             if child_context.pending_captures != expected:
                 raise Invalid("Binding does not match the assigned capture")
@@ -1508,7 +1512,7 @@ class StdGenerator(AstGenerator):
             if kind == "MatchSequence" and attr_name == "patterns":
                 minimum = 1
             elif kind == "MatchMapping" and attr_name == "patterns":
-                minimum = int(len(context.pending_captures) > 1)
+                minimum = int(len(context.pending_captures) > _mapping_rest_slots)
             elif kind == "MatchClass" and attr_name == "kwd_attrs":
                 minimum = int(not node.lengths["patterns"])
         if isinstance(owner, ast.arguments) and attr_name == "defaults":

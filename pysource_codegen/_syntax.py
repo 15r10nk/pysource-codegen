@@ -50,3 +50,6 @@ if accepts("match x:\n    case {-1: _}: pass", as_ast=True):
     mapping_keys.add("UnaryOp")
 if accepts("match x:\n    case {1 + 2j: _}: pass", as_ast=True):
     mapping_keys.add("BinOp")
+
+# PyPy assigns **rest separately from the captures checked across OR arms.
+mapping_rest_capture = accepts("match x:\n    case {**a} | {'k': a}: pass")

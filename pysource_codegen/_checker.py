@@ -5,6 +5,7 @@ from keyword import iskeyword
 import sys
 from unicodedata import is_normalized
 
+from pysource_codegen import _syntax
 from pysource_codegen._codegen_rules import StdGenerator
 from pysource_codegen._generator import Context
 from pysource_codegen._generator import GeneratedValue
@@ -82,7 +83,7 @@ class AstChecker(StdGenerator):
         name = None
         if isinstance(pattern, (ast.MatchAs, ast.MatchStar)):
             name = pattern.name
-        elif isinstance(pattern, ast.MatchMapping):
+        elif isinstance(pattern, ast.MatchMapping) and _syntax.mapping_rest_capture:
             name = pattern.rest
         if name is not None:
             if not isinstance(name, str):
