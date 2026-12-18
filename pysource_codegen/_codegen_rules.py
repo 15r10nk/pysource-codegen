@@ -1183,6 +1183,50 @@ class StdGenerator(AstGenerator):
             raise Invalid("Compiler block limit exceeded")
         return ctx
 
+    def _record_identifier(self, child: NodeRef, context: Context, value: str) -> None:
+        kind, attr = child.position
+        node = child.parent
+        assert node is not None
+        parent = node.node
+        if attr == "name" and isinstance(parent, ast.alias):
+            if value == "*" and not _star_import_allowed(node, context):
+                raise Invalid("Expected a single unaliased star in a module-level from import")
+            if parent.asname is None and self.use(value.partition(".")[0] == "__debug__"):
+                raise Invalid("Import binds __debug__ without an alias")
+            return
+        if (
+            value == "__classdict__"
+            and _reserved_classdict
+            and kind in _type_parameter_nodes
+        ):
+            raise Invalid("Reserved type parameter name")
+        used_names = _identifier_names(child.position, context)
+        if used_names is not None:
+            # Parameter names are local symbols. Call keywords and
+            # class-pattern attributes keep their spelling.
+            # A class provides its own prefix after its name is known.
+            private = kind == "arg" or (
+                kind in _type_parameter_nodes and node.position[0] != "ClassDef"
+            )
+            name = context.scope.mangle(value) if private else value
+            if name in used_names:
+                raise Invalid("Duplicate parameter, keyword or pattern attribute")
+            used_names.add(name)
+
+    def _record_mapping_key(self, context: Context, value: ast.AST) -> None:
+        try:
+            key = ast.literal_eval(value)
+        except (ValueError, TypeError):
+            return  # Attribute keys are resolved at runtime.
+        try:
+            duplicate = key in context.pattern_keys
+        except TypeError as error:
+            # The valid-source probe can bypass the key-type rule.
+            raise Invalid("Unhashable literal key in mapping pattern") from error
+        if self.use(duplicate):
+            raise Invalid("Duplicate literal key in mapping pattern")
+        context.pattern_keys.add(key)
+
     def context_after(
         self, context: Context, child_context: Context, child: NodeRef
     ) -> None:
@@ -1203,7 +1247,11 @@ class StdGenerator(AstGenerator):
                 and not child_context.in_unevaluated_annotation
             ):
                 plan.enclosing.needs_async = True
-        if (
+        if value == "__debug__" and self.use(_binds_debug(child, context)):
+            raise Invalid("Cannot bind __debug__ at this position")
+        if attr in ("arg", "name", "kwd_attrs") and isinstance(value, str):
+            self._record_identifier(child, context, value)
+        elif (
             attr == "format_spec"
             and sys.version_info >= (3, 14)
             and isinstance(parent, ast.Interpolation)
@@ -1211,29 +1259,10 @@ class StdGenerator(AstGenerator):
             and not interpolation_text_matches(parent)
         ):
             raise Invalid("Interpolation text does not match its expression")
-        if attr in ("arg", "name", "kwd_attrs") and value is not None:
-            if (
-                value == "__classdict__"
-                and _reserved_classdict
-                and kind in _type_parameter_nodes
-            ):
-                raise Invalid("Reserved type parameter name")
-            used_names = _identifier_names(child.position, context)
-            if used_names is not None:
-                # Parameter names are local symbols. Call keywords and
-                # class-pattern attributes keep their spelling.
-                # A class provides its own prefix after its name is known.
-                private = kind == "arg" or (
-                    kind in _type_parameter_nodes and node.position[0] != "ClassDef"
-                )
-                name = context.scope.mangle(value) if private else value
-                if name in used_names:
-                    raise Invalid("Duplicate parameter, keyword or pattern attribute")
-                used_names.add(name)
-        if attr == "names" and kind == "Global" and context.function is not None:
+        elif attr == "names" and kind == "Global" and context.function is not None:
             assert context.function.global_names is not None
             context.function.global_names.add(context.scope.mangle(value))
-        if attr == "target" and kind == "NamedExpr" and context.function is not None:
+        elif attr == "target" and kind == "NamedExpr" and context.function is not None:
             names = context.function.global_names
             if (
                 names
@@ -1242,20 +1271,20 @@ class StdGenerator(AstGenerator):
             ):
                 raise Invalid("Global walrus exceeds compiler block limit")
         # A declaration may precede an annotation of the same name.
-        if attr == "simple" and value and isinstance(parent, ast.AnnAssign):
+        elif attr == "simple" and value and isinstance(parent, ast.AnnAssign):
             if isinstance(parent.target, ast.Name):
                 if parent.target.id == "__debug__":
                     raise Invalid("Cannot annotate __debug__")
                 context.scope.annotated_names.add(context.scope.mangle(parent.target.id))
             if py314plus and context.scope_kind != "function":
                 self._defer_annotation_text(context, parent.annotation)
-        if value is not None and (
+        elif value is not None and (
             attr == "returns" or child.position == ("arg", "annotation")
         ):
             self._defer_annotation_text(context, value)
-        if py313plus and attr == "type_params" and value.default_value is not None:
+        elif attr == "type_params" and py313plus and value.default_value is not None:
             context.type_parameters.default_seen = True
-        if attr == "level" and isinstance(parent, ast.ImportFrom):
+        elif attr == "level" and isinstance(parent, ast.ImportFrom):
             if not isinstance(value, int) or value < _minimum_import_level(parent):
                 raise Invalid("Invalid relative import level")
             if self.use(
@@ -1265,14 +1294,7 @@ class StdGenerator(AstGenerator):
                 )
             ):
                 raise Invalid("Invalid future import position or feature")
-        if value == "__debug__" and self.use(_binds_debug(child, context)):
-            raise Invalid("Cannot bind __debug__ at this position")
-        if attr == "name" and isinstance(parent, ast.alias):
-            if value == "*" and not _star_import_allowed(node, context):
-                raise Invalid("Expected a single unaliased star in a module-level from import")
-            if parent.asname is None and self.use(value.split(".")[0] == "__debug__"):
-                raise Invalid("Import binds __debug__ without an alias")
-        if (
+        elif (
             attr == "body"
             and isinstance(parent, ast.Module)
             and isinstance(value, ast.ImportFrom)
@@ -1280,24 +1302,13 @@ class StdGenerator(AstGenerator):
             and any(alias.name == "annotations" for alias in value.names)
         ):
             context.future_annotations = True
-        if attr == "is_async" and value and isinstance(parent, ast.comprehension):
+        elif attr == "is_async" and value and isinstance(parent, ast.comprehension):
             self._record_await(child_context)
             if not _blocks.async_loop(context):
                 raise Invalid("Compiler block limit exceeded")
-        if attr == "keys" and kind == "MatchMapping":
-            try:
-                key = ast.literal_eval(value)
-            except (ValueError, TypeError):
-                pass  # Attribute keys are resolved at runtime.
-            else:
-                try:
-                    duplicate = key in context.pattern_keys
-                except TypeError as error:
-                    # The valid-source probe can bypass the key-type rule.
-                    raise Invalid("Unhashable literal key in mapping pattern") from error
-                if self.use(duplicate):
-                    raise Invalid("Duplicate literal key in mapping pattern")
-                context.pattern_keys.add(key)
+        elif attr == "keys" and kind == "MatchMapping":
+            self._record_mapping_key(context, value)
+
         if not py310plus or not child_context.in_match_case_pattern:
             return
 
