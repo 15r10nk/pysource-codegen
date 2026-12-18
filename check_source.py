@@ -196,13 +196,15 @@ def main() -> None:
         last_cache_flush = monotonic()
 
     try:
-        cached: set[str] = set()
+        # Skip both previous checks and duplicates already submitted in this run.
+        # Only completed checks are persisted.
+        seen: set[str] = set()
         if connection is not None:
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS checked "
                 "(context TEXT, digest TEXT, PRIMARY KEY (context, digest))"
             )
-            cached.update(
+            seen.update(
                 row[0]
                 for row in connection.execute(
                     "SELECT digest FROM checked WHERE context = ?", (context,)
@@ -213,10 +215,8 @@ def main() -> None:
             if connection is not None:
                 cache_batch.append(digest)
                 flush_cache()
-            cached.add(digest)
 
         findings = checked = cache_hits = skipped = 0
-        seen: set[str] = set()
         # A separate server avoids forking Rich's refresh thread on POSIX.
         start_method = (
             "forkserver"
@@ -266,7 +266,7 @@ def main() -> None:
                         try:
                             data = file.read_bytes()
                             digest = hashlib.sha256(data).hexdigest()
-                            if digest in cached or digest in seen:
+                            if digest in seen:
                                 cache_hits += 1
                                 progress.update(task, advance=1, cached=cache_hits)
                                 continue
