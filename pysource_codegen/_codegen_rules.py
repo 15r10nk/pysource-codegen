@@ -918,6 +918,17 @@ class StdGenerator(AstGenerator):
             # Only prior direct siblings have been placed here. Nested targets
             # have their own sequence; expression unpacking has no such limit.
             raise Invalid("Multiple starred targets in one unpacking sequence")
+        if (
+            not _syntax.starred_singleton_iter
+            and not context.skip_unpacking_checks
+            and p_info == ("List", "elts")
+            and par.lengths["elts"] == 1
+            and par.position == ("comprehension", "iter")
+        ):
+            clause = par.parent
+            assert clause is not None and isinstance(clause.node, ast.comprehension)
+            if clause.parent_attr_index and not clause.node.is_async:
+                raise Invalid("Cannot inline a starred comprehension iterable")
         if p_info != ("Tuple", "elts"):
             return
         if not py311plus and par.position == ("Subscript", "slice"):
