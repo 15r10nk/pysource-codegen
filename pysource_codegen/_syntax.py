@@ -23,3 +23,7 @@ if accepts("class C:\n    from mod import *"):
     star_import_scopes.add("class")
 relative_future_import = accepts("from .__future__ import annotations")
 import_before_global = accepts("import x\nglobal x")
+
+# Some compilers compare a walrus target's original spelling with the
+# already mangled loop target. Later loop targets always use symbols.
+mangle_walrus = not accepts("class C:\n    def f():\n        [(__x := 0) for _C__x in xs]")
