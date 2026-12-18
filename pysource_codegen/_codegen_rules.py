@@ -952,10 +952,14 @@ class StdGenerator(AstGenerator):
     def _check_yield_from(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
-        # Unevaluated local annotations can contain yield from even in
-        # an async function. All other restrictions are shared with yield.
         if context.can_await and not context.in_unevaluated_annotation:
             raise Invalid
+        if (
+            not _syntax.async_local_yield_from
+            and context.function is not None
+            and context.function.is_async
+        ):
+            raise Invalid("yield from in an async function")
         self._check_yield(node, par, context)
 
     _child_checks: ClassVar[dict[

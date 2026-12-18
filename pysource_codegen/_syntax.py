@@ -27,3 +27,7 @@ import_before_global = accepts("import x\nglobal x")
 # Some compilers compare a walrus target's original spelling with the
 # already mangled loop target. Later loop targets always use symbols.
 mangle_walrus = not accepts("class C:\n    def f():\n        [(__x := 0) for _C__x in xs]")
+
+# Some compilers validate an async function's local annotations even though
+# the bytecode omits them.
+async_local_yield_from = accepts("async def f():\n    x: (yield from y)")
