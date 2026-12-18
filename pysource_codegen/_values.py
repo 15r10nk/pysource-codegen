@@ -57,28 +57,40 @@ def encodable_as_utf8(text: str) -> bool:
     return True
 
 
-def _escape_free(text: str) -> bool:
-    # Before PEP 701, replacement fields cannot contain backslashes.
-    # Tabs can appear literally, but NUL and carriage returns need escapes.
-    return (
-        "\\" not in text
-        and "\0" not in text
-        and "\r" not in text
-        and encodable_as_utf8(text)
-    )
+def _fits_legacy_field(text: str, depth: int, *, format_spec: bool = False) -> bool:
+    # Each enclosing pre-PEP-701 field consumes a different quote delimiter.
+    if "\\" in text or "\0" in text or "\r" in text or not encodable_as_utf8(text):
+        return False
+    if format_spec:
+        # A format spec has to fit in one token, including all its text.
+        if "{" in text or "}" in text:
+            return False
+        available = sum(
+            (quote * 3 not in text) + ("\n" not in text and quote not in text)
+            for quote in ("'", '"')
+        )
+        return available > depth
+
+    # Other text can split into adjacent literals. A newline needs a triple
+    # delimiter, and a quote needs both single delimiters to be available.
+    if depth >= 2 and "\n" in text:
+        return False
+    if depth >= 3 and ("'" in text or '"' in text):
+        return False
+    return depth < 4
 
 
 @dataclass(frozen=True)
 class StringValues:
     nonempty: bool = False
     nested_format_spec: bool = False
-    allow_escapes: bool = True
+    legacy_depth: int = 0
 
     def generate(self, rand: Random) -> str:
         alphabet = "abcxyzABCXYZ0123456789 ä"
         if not self.nested_format_spec:
             alphabet += "{}"
-        if self.allow_escapes:
+        if not self.legacy_depth:
             # Quotes can require escaping in concatenated text, too.
             alphabet += "\\\n\t'\""
         else:
@@ -89,16 +101,9 @@ class StringValues:
     def accepts(self, value: object) -> bool:
         if not isinstance(value, str) or (self.nonempty and not value):
             return False
-        if not self.allow_escapes and not _escape_free(value):
-            return False
-        if self.nested_format_spec:
-            # Adjacent literals can split quote runs, but a format spec
-            # has to fit inside one token without escaping braces.
-            return (
-                "{" not in value and "}" not in value
-                and ("'''" not in value or '"""' not in value)
-            )
-        return True
+        return not self.legacy_depth or _fits_legacy_field(
+            value, self.legacy_depth, format_spec=self.nested_format_spec
+        )
 
 
 _CONSTANT_TEXT = (
@@ -132,12 +137,12 @@ def sample_constant(
 class EscapeFreeConstants:
     """Constants inside pre-PEP-701 replacement fields."""
 
-    # A single f-string can use triple quotes around a multiline literal.
-    # Nested f-strings already consume the remaining compatible quotes.
-    allow_newlines: bool = False
+    depth: int
 
     def generate(self, rand: Random) -> ConstantValue:
-        newline = "\n" if self.allow_newlines else ""
+        if self.depth >= 4:
+            return sample_constant(rand, ())
+        newline = "\n" if self.depth == 1 else ""
         return sample_constant(
             rand, (b"some bytes", "some text", b"", newline, "\t", b"\t")
         )
@@ -148,7 +153,7 @@ class EscapeFreeConstants:
                 return False
             value = value.decode("ascii")
         if isinstance(value, str):
-            return _escape_free(value) and (self.allow_newlines or "\n" not in value)
+            return _fits_legacy_field(value, self.depth)
         return True
 
 

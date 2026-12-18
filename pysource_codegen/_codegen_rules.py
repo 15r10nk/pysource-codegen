@@ -625,14 +625,14 @@ class StdGenerator(AstGenerator):
                 and index > 0
                 and isinstance(text.node.values[index - 1], ast.FormattedValue)
             )
-            allow_escapes = py312plus or context.fstring_value_depth == 0
+            legacy_depth = 0 if py312plus else context.fstring_value_depth
             return StringValues(
                 nonempty=not empty_tail,
-                nested_format_spec=in_spec and not allow_escapes,
-                allow_escapes=allow_escapes,
+                nested_format_spec=in_spec and legacy_depth > 0,
+                legacy_depth=legacy_depth,
             )
         if not py312plus and context.fstring_value_depth > 0:
-            return EscapeFreeConstants(allow_newlines=context.fstring_value_depth == 1)
+            return EscapeFreeConstants(context.fstring_value_depth)
         return None
 
     def _module_name(self) -> str:
@@ -810,7 +810,7 @@ class StdGenerator(AstGenerator):
     def _check_joined_str(
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
-        if context.fstring_value_depth > f_string_expr_limit:
+        if context.fstring_value_depth >= f_string_expr_limit:
             raise Invalid
 
     def _check_match_star(
