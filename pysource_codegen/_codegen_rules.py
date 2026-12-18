@@ -628,7 +628,7 @@ class StdGenerator(AstGenerator):
             allow_escapes = py312plus or context.fstring_value_depth == 0
             return StringValues(
                 nonempty=not empty_tail,
-                allow_braces=not in_spec or allow_escapes,
+                nested_format_spec=in_spec and not allow_escapes,
                 allow_escapes=allow_escapes,
             )
         if not py312plus and context.fstring_value_depth > 0:

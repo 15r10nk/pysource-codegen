@@ -60,25 +60,23 @@ def encodable_as_utf8(text: str) -> bool:
 def _escape_free(text: str) -> bool:
     # Before PEP 701, replacement fields cannot contain backslashes.
     # Tabs can appear literally, but NUL and carriage returns need escapes.
-    # At least one delimiter must remain available for the outer f-string.
     return (
         "\\" not in text
         and "\0" not in text
         and "\r" not in text
         and encodable_as_utf8(text)
-        and ("'''" not in text or '"""' not in text)
     )
 
 
 @dataclass(frozen=True)
 class StringValues:
     nonempty: bool = False
-    allow_braces: bool = True
+    nested_format_spec: bool = False
     allow_escapes: bool = True
 
     def generate(self, rand: Random) -> str:
         alphabet = "abcxyzABCXYZ0123456789 ä"
-        if self.allow_braces:
+        if not self.nested_format_spec:
             alphabet += "{}"
         if self.allow_escapes:
             # Quotes can require escaping in concatenated text, too.
@@ -89,12 +87,18 @@ class StringValues:
         return "".join(rand.choices(alphabet, k=length))
 
     def accepts(self, value: object) -> bool:
-        return (
-            isinstance(value, str)
-            and (not self.nonempty or bool(value))
-            and (self.allow_braces or ("{" not in value and "}" not in value))
-            and (self.allow_escapes or _escape_free(value))
-        )
+        if not isinstance(value, str) or (self.nonempty and not value):
+            return False
+        if not self.allow_escapes and not _escape_free(value):
+            return False
+        if self.nested_format_spec:
+            # Adjacent literals can split quote runs, but a format spec
+            # has to fit inside one token without escaping braces.
+            return (
+                "{" not in value and "}" not in value
+                and ("'''" not in value or '"""' not in value)
+            )
+        return True
 
 
 _CONSTANT_TEXT = (
