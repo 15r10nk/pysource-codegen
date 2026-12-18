@@ -66,7 +66,11 @@ def probe_valid_source(seed: int) -> str | None:
             stop: bool,
             context: Context,
         ) -> str:
-            if not ignored_something and self.union_index < len(prefix):
+            # Once the chosen restriction has been skipped, no more
+            # decisions need enumerating. Generate the rest normally.
+            if ignored_something:
+                return super().choose_child_type(child, info, stop, context)
+            if self.union_index < len(prefix):
                 self.current_index, choices = prefix[self.union_index]
                 self.union_index += 1
                 return self._draw_child_type(info, choices, stop)
