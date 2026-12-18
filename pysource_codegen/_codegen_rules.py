@@ -9,7 +9,7 @@ from typing import Any
 from typing import Callable
 from typing import ClassVar
 
-from . import _blocks
+from . import _blocks, _syntax
 from .ast_info import comprehensions, deferred_definitions
 from ._declarations import ScopeDeclarations
 from ._values import available_identifiers
@@ -172,7 +172,6 @@ _reserved_bindings = {
     ("MatchAs", "name"),
     ("MatchStar", "name"),
     ("MatchMapping", "rest"),
-    ("MatchClass", "kwd_attrs"),
     ("TypeVar", "name"),
     ("TypeVarTuple", "name"),
     ("ParamSpec", "name"),
@@ -183,12 +182,11 @@ def _binds_debug(child: NodeRef, context: Context) -> bool:
     target = child.parent
     assert target is not None
     if child.position == ("Attribute", "attr"):
-        # Older compilers permitted augmented assignments to this attribute.
-        if target.position == ("AugAssign", "target") and not py314plus:
-            return False
-        return context.expr_context is ast.Store or (
-            py314plus and context.expr_context is ast.Del
-        )
+        if target.position == ("AugAssign", "target"):
+            return not _syntax.augment_debug_attribute
+        if context.expr_context is ast.Del:
+            return not _syntax.delete_debug_attribute
+        return context.expr_context is ast.Store
     if child.position == ("Name", "id"):
         if py314plus and target.position == ("AnnAssign", "target"):
             # A parenthesized annotation without a value no longer binds
@@ -198,8 +196,10 @@ def _binds_debug(child: NodeRef, context: Context) -> bool:
             assert isinstance(assignment, ast.AnnAssign)
             return assignment.value is not None
         return context.expr_context is ast.Store or (
-            py310plus and context.expr_context is ast.Del
+            not _syntax.delete_debug and context.expr_context is ast.Del
         )
+    if child.position == ("MatchClass", "kwd_attrs"):
+        return not _syntax.debug_pattern_keyword
     return child.position in _reserved_bindings
 
 
