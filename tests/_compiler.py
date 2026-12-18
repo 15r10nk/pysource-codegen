@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import atexit
+import copyreg
 from dataclasses import dataclass, field
 import hashlib
 import io
@@ -146,7 +147,8 @@ class _TreePickler(pickle.Pickler):
     # nodes with implicit defaults (e.g. keyword.arg for **kwargs).
     def reducer_override(self, obj: object):
         if isinstance(obj, ast.AST):
-            return ast.AST.__new__, (type(obj),), vars(obj)
+            # NEWOBJ allocates the node directly, without calling __init__.
+            return copyreg.__newobj__, (type(obj),), vars(obj)  # type: ignore[attr-defined]
         return NotImplemented
 
 
