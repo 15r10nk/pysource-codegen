@@ -4,11 +4,14 @@ Only compile fixed snippets, once at import. The generator and checker use
 the same answers without depending on an implementation's version numbers.
 """
 
+import ast
 
-def accepts(source: str) -> bool:
+
+def accepts(source: str, *, as_ast: bool = False) -> bool:
     try:
-        compile(source, "<syntax probe>", "exec", dont_inherit=True)
-    except SyntaxError:
+        sample = ast.parse(source) if as_ast else source
+        compile(sample, "<syntax probe>", "exec", dont_inherit=True)
+    except (SyntaxError, ValueError):
         return False
     return True
 
@@ -40,3 +43,10 @@ postponed_comprehension_yield = accepts(_future + "x: [(yield x) for x in it]")
 # PyPy 3.10+ applies the restrictions throughout the annotation, even
 # inside nested lambda and comprehension scopes.
 nested_annotation_checks = not accepts(_future + "x: (lambda: (yield 0))")
+
+# PyPy can accept the source but reject the same key in a supplied AST.
+mapping_keys = {"Constant", "Attribute"}
+if accepts("match x:\n    case {-1: _}: pass", as_ast=True):
+    mapping_keys.add("UnaryOp")
+if accepts("match x:\n    case {1 + 2j: _}: pass", as_ast=True):
+    mapping_keys.add("BinOp")

@@ -244,7 +244,7 @@ _pattern_literals = frozenset({"Attribute", "Constant", "UnaryOp", "BinOp"})
 _dotted_names = frozenset({"Attribute", "Name"})
 _pattern_children = {
     ("MatchValue", "value"): _pattern_literals,
-    ("MatchMapping", "keys"): _pattern_literals,
+    ("MatchMapping", "keys"): frozenset(_syntax.mapping_keys),
     ("MatchClass", "cls"): _dotted_names,
     ("Attribute", "value"): _dotted_names,
     ("UnaryOp", "op"): frozenset({"USub", "UAdd"} if py315plus else {"USub"}),
