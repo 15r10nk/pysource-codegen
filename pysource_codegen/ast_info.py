@@ -30,9 +30,10 @@ _deferrable = {(cls.__name__, "body") for cls in deferred_definitions} | {
 }
 
 _target_contexts: dict[tuple[str, str], type[ast.expr_context] | None] = {
-    # Sequence elements inherit Load, Store or Del from the sequence.
+    # Sequence elements and unpacked values inherit their parent context.
     ("Tuple", "elts"): None,
     ("List", "elts"): None,
+    ("Starred", "value"): None,
     ("Delete", "targets"): ast.Del,
     ("For", "target"): ast.Store,
     ("AsyncFor", "target"): ast.Store,

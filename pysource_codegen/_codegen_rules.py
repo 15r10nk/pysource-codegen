@@ -1193,9 +1193,7 @@ class StdGenerator(AstGenerator):
         elif position == ("FormattedValue", "value"):
             ctx.fstring_value_depth += 1
 
-        if field.expr_context is not None and not (
-            kind == "Starred" and ctx.expr_context is ast.Store
-        ):
+        if field.expr_context is not None:
             ctx.expr_context = field.expr_context
         if kind in _blocks.STATEMENT_NODES and not _blocks.enter_statement(
             ctx, node, position
