@@ -733,6 +733,8 @@ class StdGenerator(AstGenerator):
             and (child_name in comprehensions or child_name == "Lambda")
             and context.in_type_scope
             and context.scope_kind == "class"
+            # 3.12 skips this bytecode check for postponed method annotations.
+            and not context.in_omitted_annotation
         ):
             raise Invalid("Cannot use this expression in a class annotation scope")
 
