@@ -205,7 +205,12 @@ def parse_source(source: str, filename: str = "<unknown>") -> ast.Module:
                 path = save_crash(source, crash_directory())
                 raise ParserCrash(f"{failure.error}, saved to {path}")
             raise SyntaxError(failure.error)
-    return ast.parse(source, filename=filename)
+    try:
+        return ast.parse(source, filename=filename)
+    except ValueError as error:
+        # CPython 3.12.0–3.12.4 raises ValueError for f"{0:{x=}}".
+        # Like a syntax error, this leaves no AST for the checker to replay.
+        raise SyntaxError(str(error)) from error
 
 
 def _compile_python(
