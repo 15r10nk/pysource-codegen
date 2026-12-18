@@ -886,6 +886,14 @@ class StdGenerator(AstGenerator):
         self, node: NodeRef, par: NodeRef, context: Context
     ) -> None:
         p_info = node.position
+        if sys.version_info < (3, 9, 1) and context.expr_context is ast.Store:
+            # bpo-41979 added unpacking to with-item targets in Python 3.9.1.
+            target = par
+            while target.position in (("Tuple", "elts"), ("List", "elts")):
+                assert target.parent is not None
+                target = target.parent
+            if target.position == ("withitem", "optional_vars"):
+                raise Invalid("Starred with-item target requires Python 3.9.1")
         if context.in_omitted_annotation:
             if context.expr_context is ast.Store and p_info != ("Starred", "value"):
                 return
