@@ -5,6 +5,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pkgutil import get_data
 
+from ._probe import nesting_limit
+
 
 def has_template_not_equal_parser_bug() -> bool:
     if sys.version_info < (3, 14):
@@ -95,7 +97,7 @@ def _compiler_profile() -> CompilerProfile:
 compiler_profile = _compiler_profile()
 
 
-def _nesting_limit(source: Callable[[int], str]) -> int:
+def _f_string_limit(source: Callable[[int], str]) -> int:
     def fits(depth: int) -> bool:
         try:
             compile(source(depth), "<f-string probe>", "eval", dont_inherit=True)
@@ -103,16 +105,7 @@ def _nesting_limit(source: Callable[[int], str]) -> int:
             return False
         return True
 
-    low, high = 0, 1
-    while fits(high):
-        low, high = high, high * 2
-    while high - low > 1:
-        mid = (low + high) // 2
-        if fits(mid):
-            low = mid
-        else:
-            high = mid
-    return low
+    return nesting_limit(fits)
 
 
 def _nested_expression(depth: int) -> str:
@@ -129,5 +122,5 @@ def _nested_format(depth: int) -> str:
     return "f'" + "{2:" * depth + "{1}" + "}" * depth + "'"
 
 
-f_string_expr_limit = _nesting_limit(_nested_expression)
-f_string_format_limit = _nesting_limit(_nested_format)
+f_string_expr_limit = _f_string_limit(_nested_expression)
+f_string_format_limit = _f_string_limit(_nested_format)

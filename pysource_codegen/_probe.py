@@ -1,41 +1,50 @@
 """Measure CPython's block limits in an isolated interpreter."""
 
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable
 
 
-def statements(template: str, body: str = "pass") -> Iterator[str]:
-    # Each for-loop consumes one static block without also pushing an
-    # exception handler. This isolates the limit that raises SyntaxError.
-    statement = body
-    while True:
-        statement = "for item in iterable:\n    " + statement.replace("\n", "\n    ")
-        yield template.format(statement=statement.replace("\n", "\n    "))
+def nesting_limit(fits: Callable[[int], bool]) -> int:
+    """Find the last accepted depth without assuming a fixed compiler limit."""
+    low, high = 0, 1
+    while fits(high):
+        low, high = high, high * 2
+    while high - low > 1:
+        mid = (low + high) // 2
+        if fits(mid):
+            low = mid
+        else:
+            high = mid
+    return low
 
 
 def measure() -> None:
-    def probe(name: str, sources: Iterator[str]) -> int:
-        reached = 0
-        for depth, source in enumerate(sources, 1):
-            try:
-                compile(source, "<block-limit probe>", "exec", dont_inherit=True)
-            except SyntaxError as error:
-                if (
-                    name != "async"
-                    and "too many statically nested blocks" not in error.msg
-                ):
-                    raise
-                break
-            reached = depth
-        if not reached:
-            raise RuntimeError(f"No valid depth for {name}")
-        print(name, reached)
-        return reached
+    def fits(source: str, *, asynchronous: bool = False) -> bool:
+        try:
+            compile(source, "<block-limit probe>", "exec", dont_inherit=True)
+        except SyntaxError as error:
+            if not asynchronous and "too many statically nested blocks" not in error.msg:
+                raise
+            return False
+        return True
+
+    # Each for-loop consumes one static block without pushing an exception
+    # handler. A surrounding construct can only reduce the remaining capacity.
+    def loops(depth: int, body: str = "pass") -> str:
+        lines = ["    " * i + "for item in iterable:" for i in range(depth)]
+        return "\n".join([*lines, "    " * depth + body])
+
+    limit = nesting_limit(lambda depth: fits(loops(depth)))
+    print("limit", limit)
 
     def cost(name: str, template: str, body: str = "pass") -> None:
-        probe(name, statements(template, body))
+        for depth in range(limit, 0, -1):
+            statement = loops(depth, body).replace("\n", "\n    ")
+            if fits(template.format(statement=statement)):
+                print(name, depth)
+                return
+        raise RuntimeError(f"No valid depth for {name}")
 
-    limit = probe("limit", statements("{statement}"))
     cost("generator", "def function():\n    {statement}\n    yield\n")
     cost("coroutine", "async def function():\n    {statement}\n")
     cost("handler", "try:\n    pass\nexcept:\n    {statement}\n")
@@ -45,13 +54,13 @@ def measure() -> None:
     if sys.version_info >= (3, 12):
         nested = "[[item for item in iterable] for [] in iterable]"
         cost("nested", "{statement}", nested)
-    probe(
-        "async",
-        (
-            "result = (item " + "async for item in iterable " * depth + ")"
-            for depth in range(1, limit + 2)
-        ),
-    )
+    # One extra level distinguishes a free async clause from a costly one.
+    for depth in range(limit + 1, 0, -1):
+        source = "result = (item " + "async for item in iterable " * depth + ")"
+        if fits(source, asynchronous=True):
+            print("async", depth)
+            return
+    raise RuntimeError("No valid async comprehension depth")
 
 
 if __name__ == "__main__":
