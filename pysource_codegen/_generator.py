@@ -7,6 +7,7 @@ from dataclasses import field
 from enum import auto
 from enum import Enum
 from functools import cached_property, lru_cache
+from typing import Any
 from typing import Literal
 from typing import Union
 
@@ -228,6 +229,8 @@ def _weighted_options(
 
 
 class AstGenerator:
+    locations = False
+
     def __init__(
         self,
         seed: int | float | str | bytes | bytearray | None = None,
@@ -457,7 +460,12 @@ class AstGenerator:
             depth += 1
             stop = depth > self.depth_limit or self.nodes > self.node_limit
 
-        node.node = info.ast_type.__new__(info.ast_type)
+        value: Any = info.ast_type.__new__(info.ast_type)
+        if self.locations and "lineno" in info.ast_type._attributes:
+            # Fresh nodes all inherit the same synthetic source position.
+            value.lineno = value.end_lineno = 1
+            value.col_offset = value.end_col_offset = 0
+        node.node = value
         if not info.fields:
             return
 

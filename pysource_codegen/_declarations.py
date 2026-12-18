@@ -62,7 +62,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             allowed = self.scope.bound.difference(*forbidden, self.annotated_names)
             if not allowed:
                 # The statement is still pending. Complete the slot as Pass.
-                return ast.Pass()
+                return ast.copy_location(ast.Pass(), node)
             node.names = self.choose_names(sorted(allowed))
         symbols = {self.scope.mangle(name) for name in node.names}
         if (

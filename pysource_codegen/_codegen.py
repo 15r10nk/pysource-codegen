@@ -45,8 +45,9 @@ def generate_ast(
     root_node: str = "Module",
     generator_type: type[StdGenerator] = StdGenerator,
 ) -> ast.AST:
-    tree = _generate_ast(seed, node_limit, depth_limit, root_node, generator_type)
-    return ast.fix_missing_locations(tree)
+    return _generate_ast(
+        seed, node_limit, depth_limit, root_node, generator_type, locations=True
+    )
 
 
 def _generate_ast(
@@ -55,9 +56,12 @@ def _generate_ast(
     depth_limit: int,
     root_node: str,
     generator_type: type[StdGenerator],
+    *,
+    locations: bool = False,
 ) -> ast.AST:
     generator = generator_type(seed, depth_limit=depth_limit, node_limit=node_limit)
 
+    generator.locations = locations and generator_type is StdGenerator
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
         tree = generator.generate(root_node)
@@ -65,6 +69,7 @@ def _generate_ast(
             # The standard generator enforces argument lengths while building
             # the tree. Custom generators can override those rules.
             check(tree)
+            return ast.fix_missing_locations(tree)
 
     return tree
 
