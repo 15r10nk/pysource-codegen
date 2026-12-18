@@ -16,6 +16,7 @@ from typing import Callable
 
 from ._generator import DeferredScope, Invalid
 from ._limits import compiler_profile
+from ._utils import arguments
 
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
@@ -42,6 +43,12 @@ class CompilerOrderVisitor(ast.NodeVisitor):
     def visit_Lambda(self, node: ast.Lambda):
         for value in defaults(node.args):
             self.visit(value)
+        # A source probe can relax the ban on lambda parameter annotations.
+        # Visit them after the defaults, preserving compiler order for both
+        # positional and keyword-only defaults.
+        for arg in arguments(node):
+            if arg.annotation is not None:
+                self.visit(arg.annotation)
         # The body belongs to a new scope. Only walrus resolution enters it.
         return node
 
