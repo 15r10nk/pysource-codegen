@@ -291,7 +291,16 @@ Each test or search process reuses an isolated compiler worker. A compiler
 Keep ordinary syntax errors and static block limits in the validity rules.
 Compiler crashes are saved under `crashes/<python_version>/<sha256>.py`.
 Source failures store the source for compilation only. AST failures store a
-script that reconstructs and compiles the original tree.
+script that reconstructs and compiles the original tree. PyPy directories use
+a `pypy-` prefix to distinguish builds with the same Python version.
+
+Run `uv run -p 3.14 minimize_crashes.py` with the affected interpreter to replay
+its saved failures. Pass a directory to check the same inputs on another build.
+The tool groups failures by phase and normalized error or exit status. It shrinks
+the smallest example in each group and verifies that the result still fails.
+The originals remain untouched. `minimized/<replay_version>/index.json` maps
+each representative to its inputs and lists cases that no longer reproduce.
+A shared signal alone does not establish a common cause.
 
 Source syntax and AST node classes unavailable on a Python version are reported
 as explicit skips because there is no tree to replay. Missing required AST fields
