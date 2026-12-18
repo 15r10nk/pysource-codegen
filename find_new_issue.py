@@ -11,6 +11,7 @@ import subprocess
 from concurrent.futures import FIRST_COMPLETED
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import wait
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from random import randrange
 from typing import Any
@@ -222,57 +223,43 @@ if __name__ == "__main__":
                 initializer=_worker_init,
                 initargs=(found,),
             )
-            interrupted = False
-            failed = False
+            pending = {}
+
+            def submit_seed(seed: int) -> None:
+                pending[executor.submit(try_seed, seed, True)] = seed
+                progress.update(task, active=len(pending))
+
             try:
                 seed_stream = itertools.islice(random_seeds(), args.num_seeds)
-                pending = {}
-
-                def submit_seed(seed: int) -> None:
-                    pending[executor.submit(try_seed, seed, True)] = seed
-                    progress.update(task, active=len(pending))
-
                 for seed in itertools.islice(seed_stream, worker_count):
                     submit_seed(seed)
 
-                try:
-                    while pending:
-                        done, _ = wait(pending, return_when=FIRST_COMPLETED)
-                        for future in done:
-                            pending.pop(future)
-                            try:
-                                result = future.result()
-                            except BaseException:
-                                failed = True
-                                found.set()
-                                progress.advance(task)
-                                progress.update(task, active=len(pending))
-                                for pending_future in pending:
-                                    pending_future.cancel()
-                                pending.clear()
-                                raise
-                            else:
-                                progress.advance(task)
-                                progress.update(task, active=len(pending))
-                            if issue := result:
-                                found.set()
-                                for pending_future in pending:
-                                    pending_future.cancel()
-                                pending.clear()
-                                progress.update(task, active=0)
-                                break
-                            if (s := next(seed_stream, None)) is not None:
-                                submit_seed(s)
-                except KeyboardInterrupt:
-                    found.set()  # signal workers to stop early
-                    interrupted = True
-                    progress.stop()
-                    print("\nInterrupted.")
-                    raise SystemExit(1)
+                while pending and issue is None:
+                    done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        issue = future.result()
+                        pending.pop(future)
+                        progress.update(task, advance=1, active=len(pending))
+                        if issue is not None:
+                            break
+                        if (s := next(seed_stream, None)) is not None:
+                            submit_seed(s)
+            except BrokenProcessPool as error:
+                # A dead worker breaks every pending future, so the first
+                # exception does not identify which seed was running there.
+                seeds = ", ".join(map(str, pending.values()))
+                raise RuntimeError(
+                    f"Worker exited unexpectedly. Pending seeds: {seeds}"
+                ) from error
+            except KeyboardInterrupt:
+                progress.stop()
+                print("\nInterrupted.")
+                raise SystemExit(1)
             finally:
-                if (issue is not None or interrupted or failed) and hasattr(
-                    executor, "terminate_workers"
-                ):
+                if pending:
+                    found.set()
+                    progress.update(task, active=0)
+                if pending and hasattr(executor, "terminate_workers"):
                     executor.terminate_workers()
                 else:
                     executor.shutdown(wait=False, cancel_futures=True)
