@@ -47,6 +47,7 @@ _REFERENCE: dict[str, tuple[tuple[int, ...], bool]] = {
     "ef6ec834f631f90e58c62d0b2fe3e26f8736e57f8e89b7e93bcec78b67455792": ((9, 10, 11), True),
     "fa529b25730df722e5304bb459a8d56b5b157a207897b3ba6162376ba83a2135": ((9, 10, 11), True),
     # Private walrus names and starred comprehension iterables
+    "3a0178c10bb6be802b6e79fac05e0ff2fa6866b9ed756024a226cd9c056bdd70": ((9, 10), True),
     "b84a681601957d04a1d13f800e5291bf1071e5b1305449e12613d84b8131f4ff": ((9, 10), False),
     "2a200b4d3176f141e131985cfeac673115c0ae16bea631f7c2291d3b6380af2b": ((9, 10), True),
     "3754cb8ea2d922ace44f543b58f4af6fe8ab2c336b6630852ba5fc6849cc62c2": ((10, 11), True),

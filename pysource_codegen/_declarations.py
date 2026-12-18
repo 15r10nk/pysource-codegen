@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable, Sequence
 
 from ._generator import DeferredScope, Invalid
-from ._scopes import CompilerOrderVisitor, defaults, mangle_walrus, visit_walrus_bindings
+from ._scopes import CompilerOrderVisitor, defaults, mangle_walrus
 from ._utils import arguments
 from ._values import available_identifiers
 
@@ -52,16 +52,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         # preventing a subsequent global declaration there.
         if self.is_module_scope:
             return
-        visit_walrus_bindings(node, self._walrus_binding)
-
-    def _walrus_binding(self, target: ast.AST) -> None:
-        if not mangle_walrus and isinstance(target, ast.Name):
-            # A missed global lookup makes the comprehension request a
-            # nonlocal binding, which the global declaration rules out.
-            symbol = self.scope.mangle(target.id)
-            if symbol != target.id and symbol in self.used_globals:
-                raise Invalid("No nonlocal binding for private global walrus")
-        self.visit(target)
+        _WalrusBindings(self).visit(node)
 
     def visit_comprehension_body(self, node):
         self.search_walrus(node)
@@ -210,3 +201,45 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             return node
 
         visit_TryStar = visit_Try
+
+
+class _WalrusBindings(CompilerOrderVisitor):
+    """Visit assignments escaping comprehensions into the enclosing scope."""
+
+    def __init__(self, declarations: ScopeDeclarations) -> None:
+        self.declarations = declarations
+        self.loops: list[list[ast.comprehension]] = []
+
+    def visit_comprehension_body(self, node):
+        self.loops.append(node.generators)
+        super().visit_comprehension_body(node)
+        self.loops.pop()
+
+    def visit_NamedExpr(self, node: ast.NamedExpr):
+        target = node.target
+        if not mangle_walrus and isinstance(target, ast.Name):
+            # A missed global lookup requests a nonlocal binding. An outer
+            # comprehension can supply it, even in a later for-clause.
+            symbol = self.declarations.scope.mangle(target.id)
+            if (
+                symbol != target.id
+                and symbol in self.declarations.used_globals
+                and not any(
+                    self._binds(loop.target, symbol)
+                    for loops in self.loops[:-1]
+                    for loop in loops
+                )
+            ):
+                raise Invalid("No nonlocal binding for private global walrus")
+        if target is not None:
+            self.declarations.visit(target)
+        return self.generic_visit(node)
+
+    def _binds(self, target: ast.expr, symbol: str) -> bool:
+        if isinstance(target, ast.Name):
+            return self.declarations.scope.mangle(target.id) == symbol
+        if isinstance(target, ast.Starred):
+            return self._binds(target.value, symbol)
+        if isinstance(target, (ast.List, ast.Tuple)):
+            return any(self._binds(item, symbol) for item in target.elts)
+        return False

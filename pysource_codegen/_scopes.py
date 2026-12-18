@@ -94,22 +94,6 @@ class _TargetNames(CompilerOrderVisitor):
         pass
 
 
-class _WalrusBindings(CompilerOrderVisitor):
-    def __init__(self, visit_binding: Callable[[ast.AST], object]):
-        self.visit_binding = visit_binding
-
-    def visit_NamedExpr(self, node: ast.NamedExpr):
-        if node.target is not None:
-            self.visit_binding(node.target)
-        return self.generic_visit(node)
-
-
-def visit_walrus_bindings(
-    node: ast.AST, visit_binding: Callable[[ast.AST], object]
-) -> None:
-    _WalrusBindings(visit_binding).visit(node)
-
-
 @dataclass
 class _ComprehensionState:
     remaining_target_names: Counter[str]
