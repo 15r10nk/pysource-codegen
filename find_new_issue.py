@@ -8,7 +8,9 @@ import itertools
 import multiprocessing.synchronize
 import os
 import subprocess
+from collections.abc import Iterator
 from concurrent.futures import FIRST_COMPLETED
+from concurrent.futures import Future
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import wait
 from concurrent.futures.process import BrokenProcessPool
@@ -59,23 +61,22 @@ def multiprocessing_context() -> multiprocessing.context.BaseContext:
     return multiprocessing.get_context()
 
 
+@contextlib.contextmanager
+def _capture_output(stream: io.StringIO) -> Iterator[None]:
+    with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
+        yield
+
+
 def try_seed(seed: int, quiet: bool = False) -> FoundIssue | None:
     if _found.is_set():
         return None
     kind = kinds[seed % len(kinds)]
-    stdout = io.StringIO()
-    stderr = io.StringIO()
+    captured = io.StringIO()
     try:
-        if quiet:
-            stream_context = contextlib.redirect_stdout(stdout)
-            error_context = contextlib.redirect_stderr(stderr)
-        else:
-            stream_context = contextlib.nullcontext()
-            error_context = contextlib.nullcontext()
-        with stream_context, error_context:
+        with _capture_output(captured) if quiet else contextlib.nullcontext():
             result = algorithms[kind].probe(seed)
     except BaseException as e:
-        output = stdout.getvalue() + stderr.getvalue()
+        output = captured.getvalue()
         message = f"generation error for seed {seed}"
         if output:
             message += f"\nworker output:\n{output}"
@@ -97,8 +98,7 @@ def minimize_issue_with_progress(issue: FoundIssue) -> str:
     from rich.progress import TextColumn
     from rich.progress import TimeElapsedColumn
 
-    stdout = io.StringIO()
-    stderr = io.StringIO()
+    captured = io.StringIO()
     with Progress(
         SpinnerColumn(),
         TextColumn(f"[bold blue]minimize {issue.kind} seed {issue.seed}"),
@@ -106,10 +106,10 @@ def minimize_issue_with_progress(issue: FoundIssue) -> str:
     ) as progress:
         progress.add_task("", total=None)
         try:
-            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            with _capture_output(captured):
                 return minimize_issue(issue)
         except BaseException:
-            output = stdout.getvalue() + stderr.getvalue()
+            output = captured.getvalue()
             if output:
                 print(output)
             raise
@@ -168,11 +168,9 @@ if __name__ == "__main__":
 
     if args.seed is not None:
         print(f"Testing seed {args.seed}")
-        issue = try_seed(args.seed)
-        if issue:
-            content = minimize_issue(issue)
-            save_sample(issue.kind, content)
-        exit()
+        single_issue = try_seed(args.seed)
+        if single_issue:
+            save_sample(single_issue.kind, minimize_issue(single_issue))
     else:
 
         class SeedsPerSecColumn(ProgressColumn):
@@ -223,7 +221,7 @@ if __name__ == "__main__":
                 initializer=_worker_init,
                 initargs=(found,),
             )
-            pending = {}
+            pending: dict[Future[FoundIssue | None], int] = {}
 
             def submit_seed(seed: int) -> None:
                 pending[executor.submit(try_seed, seed, True)] = seed
