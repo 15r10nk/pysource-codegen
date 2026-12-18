@@ -50,6 +50,7 @@ _REFERENCE: dict[str, tuple[tuple[int, ...], bool]] = {
     "2a200b4d3176f141e131985cfeac673115c0ae16bea631f7c2291d3b6380af2b": ((9, 10), True),
     "3754cb8ea2d922ace44f543b58f4af6fe8ab2c336b6630852ba5fc6849cc62c2": ((10, 11), True),
     # Local and postponed annotations
+    "af661f867748fbba051a6dc153838b541da54e61359acc6c8fb4d836b5270509": ((9, 10, 11), True),
     "1f8cbd8363e3cfd0705d612514528f680095c3e33bb7744b6209e85df028b1e6": ((9,), False),
     "28674f849594c4794f560f17722525990162f00a48a9fec68fc820775581dd65": ((11,), True),
     "4172e1268226e325214829ab20d6d6ea91e21977e4704839ffc3ecb22009ce1f": ((9,), False),

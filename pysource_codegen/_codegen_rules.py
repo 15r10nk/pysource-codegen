@@ -160,7 +160,7 @@ def _is_generic_annotation(node: NodeRef, position: tuple[str, str]) -> bool:
     ) and bool(getattr(node.node, "type_params", ()))
 
 
-_load_names = (*identifier_pool(), "__debug__")
+_names_with_debug = (*identifier_pool(), "__debug__")
 _reserved_bindings = {
     ("FunctionDef", "name"),
     ("AsyncFunctionDef", "name"),
@@ -180,6 +180,9 @@ _reserved_bindings = {
 
 
 def _binds_debug(child: NodeRef, context: Context) -> bool:
+    # Before 3.14 this restriction was enforced during bytecode generation.
+    if context.in_unevaluated_annotation:
+        return False
     target = child.parent
     assert target is not None
     if child.position == ("Attribute", "attr"):
@@ -664,13 +667,17 @@ class StdGenerator(AstGenerator):
                 assert child.parent is not None
                 return self._import_name(child.parent, context)
             if position == ("Name", "id") and context.expr_context is ast.Load:
-                return self.rand.choice(_load_names)
+                return self.rand.choice(_names_with_debug)
             used_names = _identifier_names(position, context)
             names = (
                 available_identifiers(used_names)
                 if used_names is not None and self.use()
                 else identifier_pool()
             )
+            if context.in_unevaluated_annotation and (
+                used_names is None or "__debug__" not in used_names
+            ):
+                return self.rand.choice((*names, "__debug__"))
             return self.rand.choice(names)
         if position == ("Interpolation", "str") and self.use():
             # Derive expression text when unparsing, including after scope changes.
