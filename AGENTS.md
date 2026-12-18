@@ -118,6 +118,10 @@ All three paths resolve walrus targets only in statements that registered them.
 
 `generate_impl` places the selected concrete node and visits its fields.
 Builtin fields go directly to `choose_builtin` for leaf selection.
+For `generate_ast()`, the standard generator assigns synthetic locations as it
+creates nodes. Replacement statements inherit the original location. Custom
+generators can supply their own positions, so they still use
+`ast.fix_missing_locations()`. Source generation and replay skip this work.
 
 `Values` separates leaf generation from validation. The generator calls
 `generate(rand)` and asserts `accepts(value)` on the result; the checker only calls
@@ -130,9 +134,10 @@ leaf generator without running the consistency assertion. Shared node-choice
 rules exclude adjacent Constant text parts before placement. On parsers requiring
 a format-spec text tail, the penultimate slot is reserved for an expression so
 the final text slot cannot become impossible to fill.
-`EscapeFreeConstants` selects expression constants directly under the legacy
-pre-3.12 f-string escape policy; the checker applies the same value predicate.
-String and bytes constants are no longer replaced after placement.
+`EscapeFreeConstants` and `StringValues` share the pre-3.12 quote rules.
+Each enclosing f-string consumes one of four delimiters. Adjacent literals
+can split runs of quotes, while a format spec must fit in a single token.
+At the fourth nesting level only non-string expression constants remain.
 `FiniteValues` checks both type and value for MatchSingleton literals.
 `PatternValues` checks a literal's category before checking whether its
 effective mapping key is already in use.
@@ -201,9 +206,13 @@ When compiler limits rule out handlers, ordinary try nodes must select finally.
 and the first comprehension iterable are visited outside their body scope;
 targets, filters and results follow compiler order (dict value before key).
 Function and class bodies are queued on the enclosing lexical scope. Once that
-scope is complete, declaration resolution exposes its visible bindings and starts
-the queued bodies. Global and nonlocal names are selected there, or validated
-there on replay. Walrus targets in comprehensions keep their identifier choice
+scope is complete, declaration resolution exposes its bindings and starts the
+queued bodies. `DeferredScope.bound` tracks closure bindings separately from
+`type_params`, which blocks those names for `nonlocal`. A class attribute can
+shadow a type parameter without adding a closure binding. Generic classes
+implicitly assign `__type_params__` before the first statement.
+
+Walrus targets in comprehensions keep their identifier choice
 pending until the iteration targets are known. The compiler-order walk completes
 those names or validates the replayed choice before resolving declarations. An
 iteration name may be reused by multiple for-clauses. Global walrus assignments
@@ -296,6 +305,10 @@ on one Python version and invalid on another.
 `is_valid_python` requires the original AST and its generated source to compile,
 and a normalized `unparse`/`parse` round-trip to preserve the AST. Only type ignores
 and template text are normalized. String and bytes values must match exactly.
+The parser round-trip enforces structural constraints. From Python 3.14,
+the validator also checks unevaluated annotations on non-simple assignments
+in an evaluated position. Only statement containers need to be traversed
+to find those assignments.
 Represented Python programs are never executed. AST fixtures are evaluated only
 to construct their trees.
 
