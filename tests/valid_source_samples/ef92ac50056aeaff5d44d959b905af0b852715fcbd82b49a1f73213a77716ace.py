@@ -1,0 +1,7 @@
+f""
+f"text"
+f"{a}{b}{c}"
+f"left{a}right{b}tail"
+f"left{f'inside{x}tail'}right"
+f"{x:before{width}after{precision}tail}"
+f"left{x}" f"{y}right"

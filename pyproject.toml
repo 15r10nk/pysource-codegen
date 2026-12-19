@@ -7,7 +7,7 @@ name = "pysource-codegen"
 version= "0.8.0"
 description = 'generate random python code to test linter/formatter/and other tools'
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 license = "MIT"
 keywords = []
 authors = [
@@ -16,7 +16,6 @@ authors = [
 classifiers = [
   "Development Status :: 4 - Beta",
   "Programming Language :: Python",
-  "Programming Language :: Python :: 3.8",
   "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
@@ -29,8 +28,8 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
 ]
 dependencies = [
-"astunparse >=1.6.3; python_version<'3.9' ",
-"typing-extensions>=4.7.1"
+    "ast-decompiler>=0.8.0",
+    "typing-extensions>=4.7.1"
 ]
 
 [project.urls]
@@ -42,17 +41,22 @@ Source = "https://github.com/15r10nk/pysource-codegen"
 path = "pysource_codegen/__init__.py"
 
 [[tool.hatch.envs.hatch-test.matrix]]
-python=["3.8","3.9","3.10","3.11","3.12","3.13","3.14","3.15"]
+python=["3.9","3.10","3.11","3.12","3.13","3.14","3.15"]
 
 [tool.hatch.envs.hatch-test]
 extra-dependencies=[
+"ast-decompiler @ git+https://github.com/15r10nk/ast_decompiler.git@f-string",
 "rich>=12.0.0",
 "inline-snapshot>=0.4.0",
 "pysource-minimize>=0.5.0"
 ]
 
+[tool.hatch.envs.hatch-test.env-vars]
+# Use the same decompiler revision in CI and in standalone Hatch environments.
+UV_NO_SOURCES = "1"
+
 [[tool.hatch.envs.types.matrix]]
-python=["3.8","3.9","3.10","3.11","3.12","3.13","3.14"]
+python=["3.9","3.10","3.11","3.12","3.13","3.14"]
 
 [tool.hatch.envs.types]
 extra-dependencies = [
@@ -103,6 +107,10 @@ version = "command: cz bump --get-next"
 exclude="tests/.*_samples"
 
 [dependency-groups]
+dev = [
+  "pysource-minimize>=0.5.0",
+  "rich>=12.0.0",
+]
 cog = [
     "cogapp>=3.6.0",
     "requests>=2.32.5",
@@ -119,3 +127,6 @@ create=[
 
 [project.scripts]
 pysource-codegen = "pysource_codegen.__main__:run"
+
+[tool.black]
+exclude = "tests/.*_samples"

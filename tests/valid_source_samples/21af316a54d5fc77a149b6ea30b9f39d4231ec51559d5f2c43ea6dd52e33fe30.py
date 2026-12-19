@@ -1,0 +1,5 @@
+f(x=g(x=1, y=h(x=2)), y=2)
+f(x=1, **values, y=2, **values)
+f(x=1, **{"x": 2})
+f(alpha=1, beta=2, gamma=3, delta=4, epsilon=5, zeta=6, eta=7, theta=8)
+f(ä=1, β=2)

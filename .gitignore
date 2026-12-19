@@ -1,4 +1,5 @@
 .hypothesis/
+/.asv/
 __pycache__
 .python-version
 .coverage
@@ -8,3 +9,7 @@ dist
 venv*
 checked_valid_source_files
 uv.lock
+
+.check_source_cache.sqlite3*
+/crashes/
+/pypy_issues/

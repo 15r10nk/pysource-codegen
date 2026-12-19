@@ -17,6 +17,15 @@ It is general useful to test tools like formatters, linters or anything which op
 pip install pysource-codegen
 ```
 
+For a standalone checkout of this branch, install the same decompiler revision
+as the test and benchmark suites. It supports template strings and preserves
+literal braces in format specifications. The Playground workspace uses its
+local checkout.
+
+```bash
+pip install -e . "ast-decompiler @ git+https://github.com/15r10nk/ast_decompiler.git@afc707f6a46e50e85a51aafdf4cb8394f5417735"
+```
+
 ## Usage:
 
 The tool can be used over the CLI:
@@ -73,6 +82,46 @@ def find_issue():
 find_issue()
 ```
 
+
+## Check existing source
+
+Scan files or directories for disagreements between Python validation and the
+generator's checker: valid code rejected by the checker, or invalid code it accepts.
+
+```bash
+uv run -p 3.15 check_source.py path/to/project another_file.py
+```
+
+The first finding is minimized and saved in `tests/valid_source_samples/`.
+Use `--all` to continue scanning after a finding, or `--output DIRECTORY` to
+save samples elsewhere. Run with the Python version you want to check. Validity
+uses the shared compilation and AST round-trip checks. Minimization preserves
+both the Python validity and the checker result. Source that cannot be parsed
+has no AST to check and is skipped. Source is never executed.
+
+Checks run in parallel using the available CPUs; use `--workers N` to limit them.
+Rich shows file progress, active workers, cache hits, findings and minimization
+progress. Completed checks are stored incrementally in a SQLite content-hash
+cache, so unchanged and duplicate files are skipped on subsequent runs. The
+cache is invalidated when the interpreter or validation tools change. Use
+`--cache FILE` for a different cache location or `--no-cache` to force a fresh scan.
+
+
+## Benchmarks
+
+The ASV suite measures AST generation, source generation, and AST checking on
+seeds 0 through 44 with the default limits and with `node_limit=1000`. It times
+the checker on ASTs prepared in setup. ASV uses CPython 3.15.3 and the same pinned
+decompiler revision for every commit so the benchmarks run outside the Playground
+workspace. The pinned revision supports nested f-strings in both limit profiles.
+
+```bash
+uvx --from asv==0.6.6 asv check
+uvx --from asv==0.6.6 asv continuous 47d6fdf HEAD
+```
+
+Replace `47d6fdf` with the commit you want to use as the baseline. ASV stores
+local results under `.asv/results/`.
 
 ## Bugs found in other projects:
 

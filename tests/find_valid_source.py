@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+from pysource_minimize import minimize
+
+from ._compiler import parse_source
+from ._validation import is_valid_python
+from pysource_codegen._codegen import is_valid_ast
+from pysource_codegen._codegen import unparse
+from pysource_codegen._codegen_rules import StdGenerator
+from pysource_codegen._generator import Context
+from pysource_codegen._generator import Invalid
+from pysource_codegen._generator import NodeRef
+from pysource_codegen.types import UnionNodeType
+
+
+def source_bug_found(code: str) -> bool:
+    try:
+        tree: ast.Module = parse_source(code)
+    except Exception:
+        return False
+
+    if not is_valid_python(tree):
+        return False
+
+    return not is_valid_ast(tree)
+
+
+def _search_limits(seed: int) -> tuple[int, int]:
+    # find_new_issue uses the low bit to select the probe. Vary depth and
+    # budget independently on the remaining bits, keeping most runs small.
+    bucket = (seed // 2) % 32
+    depth = 10 if bucket < 4 else 5
+    budget = 400 if bucket in (0, 16) else 200
+    return depth, budget
+
+
+def probe_valid_source(seed: int) -> str | None:
+    """Disable one reachable restriction per run and check the resulting source."""
+    depth, budget = _search_limits(seed)
+    ignore_index = 0
+    ignored_something = True
+    # Until the ignored decision, each trial follows the same path. Reuse
+    # completed rule checks, but repeat the draw to advance the RNG normally.
+    prefix: list[tuple[int, frozenset[str]]] = []
+
+    class TestGenerator(StdGenerator):
+        current_index = 0
+        union_index = 0
+
+        def use(self, condition: bool = True) -> bool:
+            nonlocal ignored_something
+
+            if not condition or ignored_something:
+                return condition
+            ignored_something = self.current_index == ignore_index
+            self.current_index += 1
+            return not ignored_something
+
+        def choose_child_type(
+            self,
+            child: NodeRef,
+            info: UnionNodeType,
+            stop: bool,
+            context: Context,
+        ) -> str:
+            # Once the chosen restriction has been skipped, no more
+            # decisions need enumerating. Generate the rest normally.
+            if ignored_something:
+                return super().choose_child_type(child, info, stop, context)
+            if self.union_index < len(prefix):
+                self.current_index, choices = prefix[self.union_index]
+                self.union_index += 1
+                return self._draw_child_type(info, choices, stop)
+
+            # Visit every restriction before offering rejected types to use().
+            valid = []
+            rejected = []
+            allowed = self.allowed_child_types(child, info.name, context)
+            for name in info.options:
+                if self.child_allowed(child, allowed, name, context):
+                    valid.append(name)
+                else:
+                    rejected.append(name)
+            choices = frozenset(valid)
+            if not ignored_something:
+                for name in rejected:
+                    if not self.use():
+                        return name
+                prefix.append((self.current_index, choices))
+                self.union_index += 1
+            return self._draw_child_type(info, choices, stop)
+
+    # Different disabled decisions can produce the same source.
+    checked: set[str] = set()
+    while ignored_something:
+        ignored_something = False
+
+        try:
+            # Like generate(), unparse directly. Parsing the candidate supplies
+            # source locations for the compiler and checker.
+            generator = TestGenerator(seed, node_limit=budget, depth_limit=depth)
+            tree = generator.generate("Module")
+        except Invalid:
+            # Skipping a rule can make the remaining capture budget impossible.
+            # Keep exploring, but surface failures in unmodified generation.
+            if not ignored_something:
+                raise
+            continue
+        finally:
+            ignore_index += 1
+
+        try:
+            code = unparse(tree)
+        except Exception:
+            continue
+
+        if code in checked:
+            continue
+        checked.add(code)
+        if source_bug_found(code):
+            return code
+
+    return None
+
+
+def minimize_valid_source(seed: int, code: str) -> str:
+    code = minimize(code, source_bug_found, compilable=False)
+    print()
+    print("minimized:")
+    print(code)
+    return code
+
+
+def minimize_if_valid(code: str) -> str | None:
+    if source_bug_found(code):
+        return minimize_valid_source(0, code)
+    return None
+
+
+if __name__ == "__main__":
+    import json
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Find valid code which can not be generated by pysource-codegen"
+    )
+    parser.add_argument("folder", help="Folder to process")
+    parser.add_argument("--skip-first", action="store_true", help="Skip the first file")
+    args = parser.parse_args()
+
+    db = Path("checked_valid_source_files")
+
+    if db.exists():
+        checked = set(json.loads(db.read_text()))
+    else:
+        checked = set()
+
+    globbed_files = set(map(str, Path(args.folder).rglob("*.py")))
+
+    all_files = globbed_files - checked
+
+    if not all_files:
+        all_files = globbed_files
+        checked = set()
+
+    is_first = True
+
+    for file in map(Path, sorted(all_files)):
+        print(file)
+        try:
+            code = file.read_text("utf-8")
+        except Exception:
+            print("skip")
+            continue
+        if is_first and args.skip_first:
+            checked.add(str(file))
+            is_first = False
+            continue
+        if minimize_if_valid(code):
+            break
+
+        checked.add(str(file))
+
+    db.write_text(json.dumps(sorted(checked)))

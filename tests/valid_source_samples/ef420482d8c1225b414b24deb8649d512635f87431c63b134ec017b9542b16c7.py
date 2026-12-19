@@ -1,0 +1,7 @@
+t""
+t"Ω漢字🙂 {x} arbitrary text beyond the sampling alphabet"
+t"literal {{braces}} and backslash \\"
+t"{x:}"
+t"{x:Ω漢字🙂}"
+t"{x:'}"
+t"{f'Ω漢字'}"

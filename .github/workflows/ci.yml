@@ -7,16 +7,14 @@ on:
 
 jobs:
   # ubuntu-24.04 is the newest Ubuntu runner where actions/setup-python can
-  # install Python 3.8 and 3.9. We also require virtualenv<21 on these
-  # interpreters because the last compatible Hatch releases skip the checks
+  # install Python 3.9. We also require virtualenv<21 on this
+  # interpreter because the last compatible Hatch releases skip the checks
   # and exit successfully when virtualenv 21 is installed.
   # https://github.com/pypa/hatch/issues/2193
   mypy:
     strategy:
       matrix:
         include:
-        - os: ubuntu-24.04
-          python-version: '3.8'
         - os: ubuntu-24.04
           python-version: '3.9'
         - os: ubuntu-latest
@@ -27,6 +25,8 @@ jobs:
           python-version: '3.12'
         - os: ubuntu-latest
           python-version: '3.13'
+        - os: ubuntu-latest
+          python-version: '3.14'
     runs-on: ${{ matrix.os }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,8 +42,6 @@ jobs:
     strategy:
       matrix:
         include:
-        - os: ubuntu-24.04
-          python-version: '3.8'
         - os: ubuntu-24.04
           python-version: '3.9'
         - os: ubuntu-latest
