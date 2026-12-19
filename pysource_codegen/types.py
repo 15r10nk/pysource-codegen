@@ -5,11 +5,14 @@ from dataclasses import dataclass, field
 from typing import Literal
 from typing import TYPE_CHECKING
 from typing import Union
+import sys
 
-if TYPE_CHECKING:
+if sys.version_info >= (3, 10):
+    from types import EllipsisType
+elif TYPE_CHECKING:
     from builtins import ellipsis as EllipsisType
 else:
-    EllipsisType = type(Ellipsis)  # types.EllipsisType was added in Python 3.10.
+    EllipsisType = type(...)
 
 ConstantValue = Union[str, int, float, complex, bytes, bool, None, EllipsisType]
 
