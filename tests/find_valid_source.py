@@ -3,6 +3,10 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from pysource_minimize import minimize
+
+from ._compiler import parse_source
+from ._validation import is_valid_python
 from pysource_codegen._codegen import is_valid_ast
 from pysource_codegen._codegen import unparse
 from pysource_codegen._codegen_rules import StdGenerator
@@ -10,10 +14,6 @@ from pysource_codegen._generator import Context
 from pysource_codegen._generator import Invalid
 from pysource_codegen._generator import NodeRef
 from pysource_codegen.types import UnionNodeType
-from pysource_minimize import minimize
-
-from ._compiler import parse_source
-from ._validation import is_valid_python
 
 
 def source_bug_found(code: str) -> bool:

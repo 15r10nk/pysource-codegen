@@ -5,17 +5,19 @@ from __future__ import annotations
 import ast
 import atexit
 import copyreg
-from dataclasses import dataclass, field
 import hashlib
 import io
 import os
-from pathlib import Path
 import pickle
 import signal
 import subprocess
 import sys
 import warnings
-from typing import BinaryIO, Callable
+from dataclasses import dataclass
+from dataclasses import field
+from pathlib import Path
+from typing import BinaryIO
+from typing import Callable
 
 CRASHES = Path(__file__).resolve().parents[1] / "crashes"
 
@@ -58,7 +60,12 @@ def _serve() -> None:
                 try:
                     compile(tree, "<ast>", "exec", dont_inherit=True)
                 except TypeError:
-                    compile(ast.fix_missing_locations(tree), "<ast>", "exec", dont_inherit=True)
+                    compile(
+                        ast.fix_missing_locations(tree),
+                        "<ast>",
+                        "exec",
+                        dont_inherit=True,
+                    )
         except (SystemError, AssertionError) as error:
             print("crash", ascii(error), flush=True)
             return
@@ -122,7 +129,9 @@ def _compiler() -> subprocess.Popen[bytes]:
 
 
 AST_PREFIX = "from ast import *\nfrom math import inf, nan\n\ntree = "
-AST_SUFFIX = "\ncompile(fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)\n"
+AST_SUFFIX = (
+    "\ncompile(fix_missing_locations(tree), '<ast>', 'exec', dont_inherit=True)\n"
+)
 
 
 def ast_reproducer(tree: ast.Module) -> str:
@@ -165,7 +174,9 @@ def compile_failure(
 ) -> Failure | None:
     """Run in isolation without recording intermediate minimization candidates."""
     data = io.BytesIO()
-    _TreePickler(data, protocol=pickle.HIGHEST_PROTOCOL).dump((source, tree, parse_only))
+    _TreePickler(data, protocol=pickle.HIGHEST_PROTOCOL).dump(
+        (source, tree, parse_only)
+    )
     worker = _compiler()
     assert worker.stdin is not None and worker.stdout is not None
     phase = "parse" if parse_only else "source"
@@ -189,7 +200,9 @@ def compile_failure(
         error = f"exit status {worker.returncode}"
     else:
         diagnostics = _close()
-        raise RuntimeError(f"Unexpected compiler worker response: {reply!r} {diagnostics}")
+        raise RuntimeError(
+            f"Unexpected compiler worker response: {reply!r} {diagnostics}"
+        )
     return Failure(phase, error, True, _close())
 
 

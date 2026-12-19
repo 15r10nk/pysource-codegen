@@ -1,4 +1,8 @@
-from ast import Constant, Expr, Interpolation, Module, TemplateStr
+from ast import Constant
+from ast import Expr
+from ast import Interpolation
+from ast import Module
+from ast import TemplateStr
 
 # The outer text changes the nested expression.
 inner = Interpolation(value=Constant(value=1), str="(1)", conversion=-1)

@@ -17,10 +17,10 @@ tree = Module(
 
 # version: 3.12.12
 # seed = 812613440
-# 
+#
 # exception during `compile(ast.unparse(tree))`:
 # name 'name_5' is assigned to before global declaration (<file>, line 3)Source:
 # match 0:
 #     case [*name_5]:
 #         global name_5
-# 
+#

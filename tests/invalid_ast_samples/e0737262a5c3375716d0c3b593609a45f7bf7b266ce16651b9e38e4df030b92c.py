@@ -4,10 +4,10 @@ tree = Module(body=[Expr(value=GeneratorExp(elt=DictComp(key=Constant(value=0, k
 
 # version: 3.8.20
 # seed = 5927773876
-# 
+#
 # exception during `compile(ast.unparse(tree))`:
 # asynchronous comprehension outside of an asynchronous function (<file>, line 0)Source:
-# 
+#
 # ({0: 0 for [] in () if (await 0)} for unique_name_0 in 0)
-# 
-# 
+#
+#

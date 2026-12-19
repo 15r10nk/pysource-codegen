@@ -57,9 +57,7 @@ class AstChecker(StdGenerator):
     def rand(self):
         assert False
 
-    def context_before(
-        self, context: Context, child: NodeRef, field: Field
-    ) -> Context:
+    def context_before(self, context: Context, child: NodeRef, field: Field) -> Context:
         # Follow the same edge in the input once, including for deferred bodies.
         assert child.parent is not None
         value = getattr(child.parent.target, child.position[1])

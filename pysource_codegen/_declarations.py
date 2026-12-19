@@ -105,9 +105,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
         else:
             self.visit(annotation)
 
-    def visit_AnnAssign(
-        self, node: ast.AnnAssign
-    ) -> ast.AST | list[ast.AST] | None:
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.AST | list[ast.AST] | None:
         if (
             not self.is_module_scope
             and node.simple
@@ -117,7 +115,11 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
             if name in self.used_globals or name in self.used_nonlocals:
                 raise Invalid("Cannot annotate a global or nonlocal binding")
         # A parenthesized name with no value is not a binding.
-        if node.simple or node.value is not None or not isinstance(node.target, ast.Name):
+        if (
+            node.simple
+            or node.value is not None
+            or not isinstance(node.target, ast.Name)
+        ):
             self.visit(node.target)
         self.visit_annotation(node.annotation)
         if node.value is not None:
@@ -142,9 +144,7 @@ class ScopeDeclarations(CompilerOrderVisitor, ast.NodeTransformer):
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
-    def visit_ClassDef(
-        self, node: ast.ClassDef
-    ) -> ast.AST | list[ast.AST] | None:
+    def visit_ClassDef(self, node: ast.ClassDef) -> ast.AST | list[ast.AST] | None:
         if not getattr(node, "type_params", ()):
             for keyword in node.keywords:
                 self.visit(keyword.value)

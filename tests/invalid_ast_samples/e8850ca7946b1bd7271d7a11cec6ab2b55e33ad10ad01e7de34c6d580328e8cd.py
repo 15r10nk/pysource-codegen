@@ -4,9 +4,9 @@ tree = Module(body=[Expr(value=JoinedStr(values=[FormattedValue(value=Constant(v
 
 # version: 3.8.20
 # seed = 3652823334
-# 
+#
 # Source:
-# 
+#
 # f"""{''!s}""""
-# 
-# 
+#
+#

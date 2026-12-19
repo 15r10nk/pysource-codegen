@@ -70,7 +70,9 @@ def signature(failure: Failure | None) -> Failure | None:
 def replay(source: str) -> Failure | None:
     if source.startswith(AST_PREFIX) and source.endswith(AST_SUFFIX):
         return signature(compile_failure("", read_tree(source)))
-    return signature(compile_failure(source, parse_only=True) or compile_failure(source))
+    return signature(
+        compile_failure(source, parse_only=True) or compile_failure(source)
+    )
 
 
 def shrink(source: str, failure: Failure) -> str:
@@ -151,7 +153,9 @@ def main() -> None:
     report = dict(python=sys.version, groups=results, skipped=skipped)
     index = output / "index.json"
     index.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"{len(files)} inputs, {len(results)} groups, {len(skipped)} skipped. {index}")
+    print(
+        f"{len(files)} inputs, {len(results)} groups, {len(skipped)} skipped. {index}"
+    )
 
 
 if __name__ == "__main__":

@@ -10,8 +10,8 @@ import ast
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .ast_info import comprehensions
 from ._limits import compiler_profile as profile
+from .ast_info import comprehensions
 
 if TYPE_CHECKING:
     from ._generator import Context, NodeRef
@@ -175,7 +175,9 @@ def _prepare_scope(name: str, context: Context) -> None:
     if name in comprehensions:
         inline = profile.inline_comprehensions and name != "GeneratorExp"
         cost = profile.generator_expression if name == "GeneratorExp" else 0
-        inner = BlockBudget(parent=context.blocks if inline else None, cost=cost, peak=cost)
+        inner = BlockBudget(
+            parent=context.blocks if inline else None, cost=cost, peak=cost
+        )
         enclosing = context.comprehension
         # An inlined comprehension shares the outer class cleanup region.
         class_cleanup = None

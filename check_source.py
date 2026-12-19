@@ -19,7 +19,8 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import wait
 from pathlib import Path
 from time import monotonic
-from typing import Callable, Iterator
+from typing import Callable
+from collections.abc import Iterator
 
 from rich.console import Console
 from rich.progress import BarColumn

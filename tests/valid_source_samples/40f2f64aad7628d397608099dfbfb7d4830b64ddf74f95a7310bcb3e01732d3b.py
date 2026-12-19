@@ -1,2 +1,2 @@
 async def outer():
-    class C[T]((await Base)): pass
+    class C[T](await Base): pass

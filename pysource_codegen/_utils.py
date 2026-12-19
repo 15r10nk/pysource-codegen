@@ -1,10 +1,13 @@
 from __future__ import annotations
-import difflib
 
 import ast
+import difflib
 import sys
 import typing
-from typing import Callable, Iterator, List, Union
+from collections.abc import Iterator
+from typing import Callable
+from typing import List
+from typing import Union
 
 from ast_decompiler import decompile as unparse
 
@@ -22,7 +25,7 @@ __all__ = [
 # Recursive value type used in AST comparisons: can be an AST node, a list of
 # values, or a primitive leaf value. We use a forward reference for the list
 # element type so the alias can be recursive.
-Value = Union[ast.AST, List["Value"], ConstantValue]
+Value = Union[ast.AST, list["Value"], ConstantValue]
 
 
 def interpolation_text_matches(node: ast.AST) -> bool:
@@ -165,8 +168,8 @@ def _ast_difference(
         elif lhs == rhs:
             return None
 
-    if type(lhs) is type(rhs) is str: 
-        diff= "\n".join(difflib.unified_diff(lhs.splitlines(),rhs.splitlines()))
-        return ":\n\n"+diff
+    if type(lhs) is type(rhs) is str:
+        diff = "\n".join(difflib.unified_diff(lhs.splitlines(), rhs.splitlines()))
+        return ":\n\n" + diff
 
     return f": {ast_dump(lhs)} != {ast_dump(rhs)}"

@@ -25,7 +25,7 @@ tree = Module(
 
 # version: 3.13.12
 # seed = 5638063302
-# 
+#
 # exception during `compile(ast.unparse(tree))`:
 # 'return' with value in async generator (<file>, line 5)Source:
 # def name_1():
@@ -33,4 +33,4 @@ tree = Module(
 #         0 .name_1: await 0 = (yield from 0)
 #     else:
 #         return 0
-# 
+#

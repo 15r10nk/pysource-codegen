@@ -1,4 +1,4 @@
-u"text"
+"text"
 f"{value} {value!s} {value!r} {value!a}"
 x: int = 1
 (x): int = 1

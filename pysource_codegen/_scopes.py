@@ -213,4 +213,6 @@ def resolve_walrus_targets(
     # Visit affected statements once, in body order, even with multiple targets.
     for root in dict.fromkeys(scope.walrus_targets.values()):
         visitor.visit(root)
-    assert not visitor.pending, "Every pending walrus target must be resolved at scope completion"
+    assert (
+        not visitor.pending
+    ), "Every pending walrus target must be resolved at scope completion"

@@ -60,8 +60,13 @@ if py314plus:
 _type_parameter_nodes = ("TypeVar", "TypeVarTuple", "ParamSpec")
 
 _annotation_owners = {
-    "FunctionDef", "AsyncFunctionDef", "ClassDef", "arg", "AnnAssign",
-    "TypeAlias", *_type_parameter_nodes,
+    "FunctionDef",
+    "AsyncFunctionDef",
+    "ClassDef",
+    "arg",
+    "AnnAssign",
+    "TypeAlias",
+    *_type_parameter_nodes,
 }
 _match_bindings = {("MatchAs", "name"), ("MatchStar", "name"), ("MatchMapping", "rest")}
 _annotation_fields = {
@@ -219,7 +224,9 @@ _field_child_types = {
 if py312plus:
     _field_child_types["TypeAlias", "name"] = frozenset({"Name"})
 if py314plus:
-    _field_child_types["TemplateStr", "values"] = frozenset({"Constant", "Interpolation"})
+    _field_child_types["TemplateStr", "values"] = frozenset(
+        {"Constant", "Interpolation"}
+    )
     _field_child_types["Interpolation", "format_spec"] = frozenset({"JoinedStr"})
 
 _delete_target_types = frozenset({"Name", "Attribute", "Subscript", "List", "Tuple"})
@@ -357,7 +364,8 @@ class StdGenerator(AstGenerator):
         if node_type == "Yield":
             return not self.use(state.is_async or state.has_annotation_await)
         return not self.use(
-            not state.is_async and state.has_yield
+            not state.is_async
+            and state.has_yield
             and self._annotation_suspends_function(context)
         )
 
@@ -398,7 +406,11 @@ class StdGenerator(AstGenerator):
         if not py311plus and context.comprehension is not None:
             context.comprehension.is_async = True
         state = context.function
-        if state is not None and not state.is_async and self._annotation_suspends_function(context):
+        if (
+            state is not None
+            and not state.is_async
+            and self._annotation_suspends_function(context)
+        ):
             state.has_annotation_await = True
 
     def _prepare_arguments(self, node: NodeRef, context: Context) -> None:
@@ -419,9 +431,9 @@ class StdGenerator(AstGenerator):
         elif isinstance(value, ast.MatchMapping):
             context.pattern_keys = set()
 
-    _preparations: ClassVar[dict[
-        str, Callable[[StdGenerator, NodeRef, Context], None]
-    ]] = {
+    _preparations: ClassVar[
+        dict[str, Callable[[StdGenerator, NodeRef, Context], None]]
+    ] = {
         "FunctionDef": _prepare_definition,
         "AsyncFunctionDef": _prepare_definition,
         "ClassDef": _prepare_definition,
@@ -450,9 +462,7 @@ class StdGenerator(AstGenerator):
             return set()
         return set(self.rand.sample(sorted(remaining), count))
 
-    def _split_required_match_names(
-        self, context: Context, child: NodeRef
-    ) -> set[str]:
+    def _split_required_match_names(self, context: Context, child: NodeRef) -> set[str]:
         """Allocate captures without leaving later children unable to finish."""
         node = child.parent
         assert node is not None
@@ -515,7 +525,9 @@ class StdGenerator(AstGenerator):
                 and template_not_equal_parser_bug
                 and parent.conversion == -1
             ):
-                text = parent.str if isinstance(parent.str, str) else unparse(parent.value)
+                text = (
+                    parent.str if isinstance(parent.str, str) else unparse(parent.value)
+                )
                 if self.use("!" in text):
                     return _none_only
         elif attr == "default_value" and kind in _type_parameter_nodes:
@@ -523,7 +535,9 @@ class StdGenerator(AstGenerator):
                 return _child_only
         elif position == ("ExceptHandler", "name"):
             assert isinstance(parent, ast.ExceptHandler)
-            if self.use(parent.type is None) or not _blocks.handler_name_allowed(context):
+            if self.use(parent.type is None) or not _blocks.handler_name_allowed(
+                context
+            ):
                 return _none_only
         elif position == ("Raise", "cause"):
             assert isinstance(parent, ast.Raise)
@@ -556,7 +570,10 @@ class StdGenerator(AstGenerator):
         elif position in _match_bindings:
             if context.pending_captures:
                 return _child_only
-            if position == ("MatchAs", "name") and getattr(parent, "pattern") is not None:
+            if (
+                position == ("MatchAs", "name")
+                and getattr(parent, "pattern") is not None
+            ):
                 raise Invalid("A capture name is required after a nested pattern")
             return _none_only
         elif position == ("MatchAs", "pattern"):
@@ -666,7 +683,9 @@ class StdGenerator(AstGenerator):
                 return name
             if position == ("ImportFrom", "module"):
                 assert child.parent is not None
-                if _future_import_position(child.parent) and self.rand.choice((False, True)):
+                if _future_import_position(child.parent) and self.rand.choice(
+                    (False, True)
+                ):
                     return "__future__"
                 return self._module_name()
             if position == ("alias", "name"):
@@ -715,7 +734,9 @@ class StdGenerator(AstGenerator):
         self, node: NodeRef, ast_type_name: str, context: Context
     ) -> frozenset[str] | None:
         if context.in_pattern_expression and ast_type_name in (
-            "expr", "unaryop", "operator"
+            "expr",
+            "unaryop",
+            "operator",
         ):
             return _pattern_children.get(node.position, _no_child_types)
         if ast_type_name != "expr":
@@ -727,9 +748,7 @@ class StdGenerator(AstGenerator):
         targets = _target_types[context.expr_context]
         return targets if allowed is None else allowed & targets
 
-    def check_child(
-        self, node: NodeRef, child_name: str, context: Context
-    ) -> None:
+    def check_child(self, node: NodeRef, child_name: str, context: Context) -> None:
         par = node.parent
         assert par is not None
 
@@ -747,21 +766,24 @@ class StdGenerator(AstGenerator):
         check = self._child_checks.get(child_name)
         if check is not None:
             check(self, node, par, context)
-        if child_name in _blocks.CHECK_NODES and not _blocks.allowed(child_name, context):
+        if child_name in _blocks.CHECK_NODES and not _blocks.allowed(
+            child_name, context
+        ):
             raise Invalid("Compiler block limit exceeded")
 
-    def _check_loop_control(self, node: NodeRef, par: NodeRef, context: Context) -> None:
+    def _check_loop_control(
+        self, node: NodeRef, par: NodeRef, context: Context
+    ) -> None:
         if not context.in_loop:
             raise Invalid
 
     def _check_constant(self, node: NodeRef, par: NodeRef, context: Context) -> None:
-        if (
-            node.position in (("JoinedStr", "values"), ("TemplateStr", "values"))
-            and isinstance(par.node, JoinedStrOrTemplateStr)
-        ):
+        if node.position in (
+            ("JoinedStr", "values"),
+            ("TemplateStr", "values"),
+        ) and isinstance(par.node, JoinedStrOrTemplateStr):
             if self.use(
-                bool(par.node.values)
-                and isinstance(par.node.values[-1], ast.Constant)
+                bool(par.node.values) and isinstance(par.node.values[-1], ast.Constant)
             ):
                 raise Invalid("Adjacent string text parts do not round-trip")
             if (
@@ -779,9 +801,7 @@ class StdGenerator(AstGenerator):
         if not context.can_await:
             raise Invalid
 
-    def _check_await(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_await(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         if not context.can_await:
             raise Invalid
         if not self._suspension_allowed("Await", context):
@@ -809,15 +829,11 @@ class StdGenerator(AstGenerator):
         if sys.version_info >= (3, 14) and type(par.node) is not ast.TemplateStr:
             raise Invalid
 
-    def _check_joined_str(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_joined_str(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         if context.fstring_value_depth >= f_string_expr_limit:
             raise Invalid
 
-    def _check_match_star(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_match_star(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         if sys.version_info < (3, 10):
             raise Invalid
         if not isinstance(par.node, ast.MatchSequence):
@@ -834,15 +850,11 @@ class StdGenerator(AstGenerator):
         if context.pending_captures:
             raise Invalid
 
-    def _check_match_as(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_match_as(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         if not context.allow_irrefutable_pattern and not context.pending_captures:
             raise Invalid("A refutable pattern cannot be a bare wildcard")
 
-    def _check_named_expr(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_named_expr(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         if context.in_comprehension_iter or context.in_comprehension_target:
             raise Invalid
         if context.comprehension is not None and context.scope_kind == "class":
@@ -853,26 +865,20 @@ class StdGenerator(AstGenerator):
         if context.in_restricted_annotation:
             raise Invalid
 
-    def _check_nonlocal(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_nonlocal(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         if context.scope_kind == "module" or self.use(
             context.scope.bound <= context.scope.type_params
         ):
             raise Invalid
 
-    def _check_return(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_return(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         if context.scope_kind != "function":
             raise Invalid
         if context.in_trystar_handler:
             # SyntaxError: 'break', 'continue' and 'return' cannot appear in an except* block
             raise Invalid
 
-    def _check_slice(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_slice(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         p_info = node.position
         if not (
             p_info == ("Subscript", "slice")
@@ -884,9 +890,7 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid
 
-    def _check_starred(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_starred(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         p_info = node.position
         if sys.version_info < (3, 9, 1) and context.expr_context is ast.Store:
             # bpo-41979 added unpacking to with-item targets in Python 3.9.1.
@@ -902,7 +906,8 @@ class StdGenerator(AstGenerator):
             # PEP 701 parses a lone star in a replacement field. Only
             # bytecode generation rejects it in an evaluated expression.
             if py312plus and p_info in (
-                ("FormattedValue", "value"), ("Interpolation", "value")
+                ("FormattedValue", "value"),
+                ("Interpolation", "value"),
             ):
                 return
         # py311+: *args can have a TypeVarTuple annotation: def f(*x: *Ts)
@@ -961,9 +966,7 @@ class StdGenerator(AstGenerator):
         ):
             raise Invalid("Starred index in an annotated assignment without a value")
 
-    def _check_yield(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_yield(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         # Python 3.9 allows yield in postponed annotations even at module
         # and class scope. Comprehension restrictions still apply.
         if context.scope_kind != "function" and not context.in_unevaluated_annotation:
@@ -983,18 +986,16 @@ class StdGenerator(AstGenerator):
         if not self._suspension_allowed("Yield", context):
             raise Invalid("Async generators cannot return a value")
 
-    def _check_yield_from(
-        self, node: NodeRef, par: NodeRef, context: Context
-    ) -> None:
+    def _check_yield_from(self, node: NodeRef, par: NodeRef, context: Context) -> None:
         # Unevaluated local annotations can contain yield from even in
         # an async function. All other restrictions are shared with yield.
         if context.can_await and not context.in_unevaluated_annotation:
             raise Invalid
         self._check_yield(node, par, context)
 
-    _child_checks: ClassVar[dict[
-        str, Callable[[StdGenerator, NodeRef, NodeRef, Context], None]
-    ]] = {
+    _child_checks: ClassVar[
+        dict[str, Callable[[StdGenerator, NodeRef, NodeRef, Context], None]]
+    ] = {
         "AsyncFor": _check_async_statement,
         "AsyncWith": _check_async_statement,
         "Await": _check_await,
@@ -1043,7 +1044,9 @@ class StdGenerator(AstGenerator):
         elif context.in_match_case_pattern:
             if position == ("MatchOr", "patterns"):
                 last = child.parent_attr_index == node.lengths["patterns"] - 1
-                ctx.allow_irrefutable_pattern = context.allow_irrefutable_pattern and last
+                ctx.allow_irrefutable_pattern = (
+                    context.allow_irrefutable_pattern and last
+                )
                 # Every alternative must consume all the same names. Only
                 # the final one consumes the parent's set directly.
                 if not last:
@@ -1109,7 +1112,9 @@ class StdGenerator(AstGenerator):
             if node.parent_attr_index == 0:
                 return
         assert node.parent is not None
-        self._enter_comprehension_scope(ctx, isinstance(node.parent.node, ast.GeneratorExp))
+        self._enter_comprehension_scope(
+            ctx, isinstance(node.parent.node, ast.GeneratorExp)
+        )
         ctx.in_comprehension_target = attr == "target"
 
     @staticmethod
@@ -1128,7 +1133,9 @@ class StdGenerator(AstGenerator):
             ctx.in_restricted_annotation = _separate_annotation_scope(ctx)
             if ctx.in_restricted_annotation:
                 ctx.function = None
-            local = position == ("AnnAssign", "annotation") and ctx.scope_kind == "function"
+            local = (
+                position == ("AnnAssign", "annotation") and ctx.scope_kind == "function"
+            )
             if py314plus:
                 ctx.can_await = False
                 # Non-simple annotations are also validated in an evaluated
@@ -1158,9 +1165,7 @@ class StdGenerator(AstGenerator):
             ctx.function = None
             _blocks.enter_annotation(ctx)
 
-    def context_before(
-        self, context: Context, child: NodeRef, field: Field
-    ) -> Context:
+    def context_before(self, context: Context, child: NodeRef, field: Field) -> Context:
         position = child.position
         kind, attr = position
         # Leaf values read their owner's context. Captures need a share of the
@@ -1199,7 +1204,9 @@ class StdGenerator(AstGenerator):
         ):
             self._prepare_pattern_child(context, ctx, child)
         if position in (
-            ("MatchValue", "value"), ("MatchMapping", "keys"), ("MatchClass", "cls")
+            ("MatchValue", "value"),
+            ("MatchMapping", "keys"),
+            ("MatchClass", "cls"),
         ):
             ctx.in_pattern_expression = True
 
@@ -1226,8 +1233,12 @@ class StdGenerator(AstGenerator):
         parent = node.node
         if attr == "name" and isinstance(parent, ast.alias):
             if value == "*" and not _star_import_allowed(node, context):
-                raise Invalid("Expected a single unaliased star in a module-level from import")
-            if parent.asname is None and self.use(value.partition(".")[0] == "__debug__"):
+                raise Invalid(
+                    "Expected a single unaliased star in a module-level from import"
+                )
+            if parent.asname is None and self.use(
+                value.partition(".")[0] == "__debug__"
+            ):
                 raise Invalid("Import binds __debug__ without an alias")
             return
         if (
@@ -1278,7 +1289,8 @@ class StdGenerator(AstGenerator):
             if plan.needs_async and not plan.is_async:
                 raise Invalid("Async comprehension in a synchronous comprehension")
             if (
-                plan.is_async and plan.enclosing is not None
+                plan.is_async
+                and plan.enclosing is not None
                 and not isinstance(value, ast.GeneratorExp)
                 and not child_context.in_unevaluated_annotation
             ):
@@ -1311,16 +1323,21 @@ class StdGenerator(AstGenerator):
             if isinstance(parent.target, ast.Name):
                 if parent.target.id == "__debug__":
                     raise Invalid("Cannot annotate __debug__")
-                context.scope.annotated_names.add(context.scope.mangle(parent.target.id))
+                context.scope.annotated_names.add(
+                    context.scope.mangle(parent.target.id)
+                )
         elif attr == "type_params" and py313plus and value.default_value is not None:
             context.type_parameters.default_seen = True
         elif attr == "level" and isinstance(parent, ast.ImportFrom):
             if not isinstance(value, int) or value < _minimum_import_level(parent):
                 raise Invalid("Invalid relative import level")
             if self.use(
-                _is_future_import(parent) and (
+                _is_future_import(parent)
+                and (
                     not _future_import_position(node)
-                    or any(a.name not in __future__.all_feature_names for a in parent.names)
+                    or any(
+                        a.name not in __future__.all_feature_names for a in parent.names
+                    )
                 )
             ):
                 raise Invalid("Invalid future import position or feature")

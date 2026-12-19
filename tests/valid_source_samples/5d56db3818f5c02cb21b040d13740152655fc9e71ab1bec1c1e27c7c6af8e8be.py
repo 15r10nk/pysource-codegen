@@ -1,1 +1,1 @@
-class C[T]((name := Base)): pass
+class C[T](name := Base): pass

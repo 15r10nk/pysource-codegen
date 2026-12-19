@@ -12,7 +12,6 @@ from typing import TypeVar
 
 from .types import ConstantValue
 
-
 T = TypeVar("T", covariant=True)
 
 
@@ -185,7 +184,9 @@ class PatternValues:
     offset: int | float = 0
     sign: int = 1
 
-    def generate(self, rand: Random) -> str | int | float | complex | bytes | bool | None:
+    def generate(
+        self, rand: Random
+    ) -> str | int | float | complex | bytes | bool | None:
         candidates = [
             None,
             True,

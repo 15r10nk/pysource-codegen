@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass, field
+import sys
+from dataclasses import dataclass
+from dataclasses import field
 from typing import Literal
 from typing import TYPE_CHECKING
 from typing import Union
-import sys
 
 if sys.version_info >= (3, 10):
     from types import EllipsisType

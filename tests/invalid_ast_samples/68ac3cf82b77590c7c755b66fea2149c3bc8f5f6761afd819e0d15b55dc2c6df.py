@@ -35,11 +35,11 @@ tree = Module(
 
 # version: 3.12.12
 # seed = 2936434838
-# 
+#
 # exception during `compile(ast.unparse(tree))`:
 # Cannot use comprehension in annotation scope within class scope (<file>, line 3)Source:
 # class name_3:
-# 
+#
 #     def name_4[*name_1]() -> {0: 0 for unique_name_17 in unique_name_18}:
 #         pass
-# 
+#

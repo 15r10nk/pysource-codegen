@@ -30,9 +30,7 @@ def _normalize_template_text(node: ast.AST) -> None:
         node.str = interpolation.str
 
 
-def _roundtrips(
-    tree: ast.Module, source: str, add_detail: Callable[..., None]
-) -> bool:
+def _roundtrips(tree: ast.Module, source: str, add_detail: Callable[..., None]) -> bool:
     # Parse the original source first so stale template text cannot hide
     # a changed expression, conversion or format specifier.
     parsed = parse_source(source)
@@ -50,7 +48,9 @@ def _roundtrips(
     return equal_ast(ast.parse(unparse(parsed)), parsed, add_detail)
 
 
-def _valid_annotations(tree: ast.Module, add_detail: Callable[..., None]) -> bool | None:
+def _valid_annotations(
+    tree: ast.Module, add_detail: Callable[..., None]
+) -> bool | None:
     if sys.version_info < (3, 14):
         return True
     pending: list[ast.AST] = [tree]

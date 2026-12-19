@@ -23,7 +23,10 @@ def measure() -> None:
         try:
             compile(source, "<block-limit probe>", "exec", dont_inherit=True)
         except SyntaxError as error:
-            if not asynchronous and "too many statically nested blocks" not in error.msg:
+            if (
+                not asynchronous
+                and "too many statically nested blocks" not in error.msg
+            ):
                 raise
             return False
         return True
@@ -48,7 +51,9 @@ def measure() -> None:
     cost("generator", "def function():\n    {statement}\n    yield\n")
     cost("coroutine", "async def function():\n    {statement}\n")
     cost("handler", "try:\n    pass\nexcept:\n    {statement}\n")
-    cost("named_handler", "try:\n    pass\nexcept Exception as error:\n    {statement}\n")
+    cost(
+        "named_handler", "try:\n    pass\nexcept Exception as error:\n    {statement}\n"
+    )
     cost("inline", "{statement}", "[item for item in iterable]")
     cost("class", "class Class:\n    {statement}", "[global_name for [] in iterable]")
     if sys.version_info >= (3, 12):

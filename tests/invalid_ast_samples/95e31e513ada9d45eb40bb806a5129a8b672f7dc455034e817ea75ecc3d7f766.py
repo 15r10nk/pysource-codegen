@@ -4,9 +4,9 @@ tree = Module(body=[Expr(value=JoinedStr(values=[Constant(value="\\'\\", kind=No
 
 # version: 3.8.20
 # seed = 3792395058
-# 
+#
 # tree.body[0].value.values[0].value: "'\\" != "\\'\\"Source:
-# 
+#
 # f"\'\{unique_name_0!s}"
-# 
-# 
+#
+#

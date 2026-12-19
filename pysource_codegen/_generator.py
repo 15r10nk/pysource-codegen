@@ -6,13 +6,15 @@ from dataclasses import dataclass
 from dataclasses import field
 from enum import auto
 from enum import Enum
-from functools import cached_property, lru_cache
+from functools import cached_property
+from functools import lru_cache
 from typing import Any
 from typing import Literal
 from typing import Union
 
+from ._blocks import BlockBudget
+from ._blocks import ComprehensionState
 from .ast_info import get_info
-from ._blocks import BlockBudget, ComprehensionState
 from .types import BuiltinNodeType
 from .types import ConstantValue
 from .types import Field
@@ -160,8 +162,14 @@ class Context:
 
 class NodeRef:
     __slots__ = (
-        "parent", "position", "parent_attr_index", "node", "target",
-        "info", "stop", "lengths",
+        "parent",
+        "position",
+        "parent_attr_index",
+        "node",
+        "target",
+        "info",
+        "stop",
+        "lengths",
     )
 
     # List decisions belong to a concrete node, including its deferred fields.
@@ -205,7 +213,12 @@ class NodeRef:
 
 _child_weights = {"Expr": 30}
 _terminal_preferences = (
-    "Name", "MatchValue", "MatchSingleton", "Constant", "MatchAs", "Pass"
+    "Name",
+    "MatchValue",
+    "MatchSingleton",
+    "Constant",
+    "MatchAs",
+    "Pass",
 )
 
 
@@ -223,9 +236,7 @@ def _weighted_options(
         for name in _terminal_preferences:
             if name in options:
                 return (name,)
-    return tuple(
-        name for name in options for _ in range(_child_weights.get(name, 1))
-    )
+    return tuple(name for name in options for _ in range(_child_weights.get(name, 1)))
 
 
 class AstGenerator:
@@ -246,9 +257,7 @@ class AstGenerator:
     def rand(self) -> random.Random:
         return random.Random(self._seed)
 
-    def check_child(
-        self, node: NodeRef, child_name: str, context: Context
-    ) -> None:
+    def check_child(self, node: NodeRef, child_name: str, context: Context) -> None:
         """Raise Invalid if this alternative violates a contextual rule."""
         raise NotImplementedError
 
@@ -267,9 +276,7 @@ class AstGenerator:
         """
         return condition
 
-    def context_before(
-        self, context: Context, child: NodeRef, field: Field
-    ) -> Context:
+    def context_before(self, context: Context, child: NodeRef, field: Field) -> Context:
         return context
 
     def context_after(
@@ -474,5 +481,7 @@ class AstGenerator:
         node.lengths = {}
         self.prepare_node(node, context)
         for field in info.fields:
-            if not field.deferrable or not self.defer_field(node, field, context, depth):
+            if not field.deferrable or not self.defer_field(
+                node, field, context, depth
+            ):
                 self.generate_field(node, field, context, depth)
