@@ -1,4 +1,5 @@
 from __future__ import annotations
+import difflib
 
 import ast
 import sys
@@ -163,4 +164,9 @@ def _ast_difference(
                 return None
         elif lhs == rhs:
             return None
+
+    if type(lhs) is type(rhs) is str: 
+        diff= "\n".join(difflib.unified_diff(lhs.splitlines(),rhs.splitlines()))
+        return ":\n\n"+diff
+
     return f": {ast_dump(lhs)} != {ast_dump(rhs)}"
